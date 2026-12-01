@@ -231,7 +231,7 @@ func projectWorkbenchPayload(db *gorm.DB, defectIDs []uint, items []WorkbenchIte
 		}
 		repo := repoByID[items[index].RepoID]
 		items[index].RepoName = repo.Name
-		items[index].RepoURL = repo.URL
+		items[index].RepoURL = repo.WebURL()
 	}
 	return nil
 }

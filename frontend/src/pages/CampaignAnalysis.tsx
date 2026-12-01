@@ -11,7 +11,7 @@ import { apiUrl } from '../config';
 import { useToast } from '../components/Toast';
 import AuditingWorkspace from '../components/AuditingWorkspace';
 import ReportViewer from '../components/report/ReportViewer';
-import { sshToHttps } from '../utils/urlUtils';
+import { resolveRepoWebUrl } from '../utils/urlUtils';
 
 // Inline Icons as SVGs for portable premium look
 const ReportIcon = ({ size = 18 }: { size?: number }) => (
@@ -889,18 +889,21 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
                       <tr key={r.repo_id} className="code-interactive-row" style={{ borderBottom: '1px solid var(--border-color)' }}>
                         <td style={{ ...styles.tableCell, color: 'var(--color-text-muted)', fontSize: '0.8rem', fontWeight: 500, width: '60px' }}>{startIndex + idx + 1}</td>
                         <td style={{ ...styles.tableCell, fontWeight: 600 }}>
-                          {r.repo_url ? (
-                            <a
-                              href={sshToHttps(r.repo_url)}
-                              target="_blank"
-                              rel="noreferrer"
-                              style={{ color: 'var(--primary-color)' }}
-                            >
-                              {r.repo_name}
-                            </a>
-                          ) : (
-                            r.repo_name
-                          )}
+                          {(() => {
+                            const repoWebUrl = resolveRepoWebUrl(r.repo_url);
+                            return repoWebUrl ? (
+                              <a
+                                href={repoWebUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                style={{ color: 'var(--primary-color)' }}
+                              >
+                                {r.repo_name}
+                              </a>
+                            ) : (
+                              r.repo_name
+                            );
+                          })()}
                         </td>
                         <td style={styles.tableCell}>
                           {(() => {
@@ -1143,18 +1146,21 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
                                   <tr key={r.repo_id} className="code-interactive-row" style={{ borderBottom: '1px solid var(--border-color)' }}>
                                     <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: 'var(--color-text-muted)', fontSize: '0.8rem', fontWeight: 500, width: '60px' }}>{idx + 1}</td>
                                     <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', fontWeight: 600 }}>
-                                      {r.repo_url ? (
-                                        <a
-                                          href={sshToHttps(r.repo_url)}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          style={{ color: 'var(--primary-color)' }}
-                                        >
-                                          {r.repo_name}
-                                        </a>
-                                      ) : (
-                                        r.repo_name
-                                      )}
+                                      {(() => {
+                                        const repoWebUrl = resolveRepoWebUrl(r.repo_url);
+                                        return repoWebUrl ? (
+                                          <a
+                                            href={repoWebUrl}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            style={{ color: 'var(--primary-color)' }}
+                                          >
+                                            {r.repo_name}
+                                          </a>
+                                        ) : (
+                                          r.repo_name
+                                        );
+                                      })()}
                                     </td>
                                     <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem' }}>{r.owner_name}</td>
                                     {isEntityMode ? (

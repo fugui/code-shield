@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { PipelineStepper } from './PipelineStepper';
-import { sshToHttps } from '../../utils/urlUtils';
+import { resolveRepoWebUrl } from '../../utils/urlUtils';
 
 export interface ExecutionChunkDetail {
   chunk_name: string;
@@ -274,19 +274,22 @@ export const ExecutionLogItem: React.FC<ExecutionLogItemProps> = ({
         </td>
         <td style={{ padding: '1rem', color: 'var(--color-text-secondary, #64748b)' }}>#{log.id}</td>
         <td style={{ padding: '1rem', fontWeight: 500 }}>
-          {log.repo_url ? (
-            <a
-              href={sshToHttps(log.repo_url)}
-              target="_blank"
-              rel="noreferrer"
-              style={{ color: 'var(--color-primary, #2563eb)', textDecoration: 'none' }}
-              onClick={e => e.stopPropagation()}
-            >
-              {log.repo_name || `Repo ${log.repo_id}`}
-            </a>
-          ) : (
-            log.repo_name || `Repo ${log.repo_id}`
-          )}
+          {(() => {
+            const repoWebUrl = resolveRepoWebUrl(log.repo_url);
+            return repoWebUrl ? (
+              <a
+                href={repoWebUrl}
+                target="_blank"
+                rel="noreferrer"
+                style={{ color: 'var(--color-primary, #2563eb)', textDecoration: 'none' }}
+                onClick={e => e.stopPropagation()}
+              >
+                {log.repo_name || `Repo ${log.repo_id}`}
+              </a>
+            ) : (
+              log.repo_name || `Repo ${log.repo_id}`
+            );
+          })()}
         </td>
         <td style={{ padding: '1rem' }}>
           <span

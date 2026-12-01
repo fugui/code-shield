@@ -236,6 +236,27 @@ describe('AuditingWorkspace source link', () => {
     expect(sourceLink.getAttribute('rel')).toBe('noopener noreferrer');
   });
 
+  it('prefers repo.http_url over SSH repo.url when both exist', async () => {
+    const findingWithBothUrls: Finding = {
+      ...baseFinding,
+      repo_url: undefined,
+      repo: {
+        id: 32,
+        name: 'example-repo',
+        url: 'git@ssh.internal:group/repo.git',
+        http_url: 'https://web.example.com/group/repo',
+        branch: 'release/1.2',
+      },
+    };
+    mockWorkspaceFetch(findingWithBothUrls);
+    renderWorkspace();
+
+    const sourceLink = await screen.findByTitle('在代码仓中查看源码');
+    expect(sourceLink.getAttribute('href')).toBe(
+      'https://web.example.com/group/repo/files?ref=release%2F1.2&filePath=src%2Fexample.cpp&isFile=true#L42'
+    );
+  });
+
   it('does not render a source link without repository metadata', async () => {
     const findingWithoutRepo: Finding = {
       ...baseFinding,

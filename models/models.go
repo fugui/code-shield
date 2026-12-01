@@ -69,6 +69,14 @@ type Repository struct {
 	CreatedAt      time.Time      `json:"created_at"`
 }
 
+// WebURL 返回面向浏览器访问的代码仓地址：优先使用 HTTPURL，未配置时回退至 URL。
+func (r Repository) WebURL() string {
+	if httpURL := strings.TrimSpace(r.HTTPURL); httpURL != "" {
+		return httpURL
+	}
+	return strings.TrimSpace(r.URL)
+}
+
 // BeforeSave prevents blank repository URLs from entering the persistent queue.
 // URL is nullable in historical schemas, so both NULL and whitespace-only values
 // must be rejected before GORM issues the write.

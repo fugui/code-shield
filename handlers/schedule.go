@@ -239,7 +239,7 @@ func GetExecutionLogs(c *gin.Context) {
 			ScheduleID:   log.ScheduleID,
 			RepoID:       log.RepoID,
 			RepoName:     log.Repo.Name,
-			RepoURL:      log.Repo.URL,
+			RepoURL:      log.Repo.WebURL(),
 			TaskTypeID:   log.TaskTypeID,
 			TaskTypeName: log.TaskType.DisplayName,
 			EngineMode:   log.TaskType.EngineMode,

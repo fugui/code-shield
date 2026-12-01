@@ -80,7 +80,7 @@ func BuildMetaDTO(report *models.TaskReport) ReportMetaDTO {
 		ID:                       report.ID,
 		RepoID:                   report.RepoID,
 		RepoName:                 report.Repo.Name,
-		RepoURL:                  report.Repo.URL,
+		RepoURL:                  report.Repo.WebURL(),
 		Branch:                   branch,
 		TaskTypeID:               report.TaskTypeID,
 		TaskTypeName:             report.TaskType.Name,

@@ -322,3 +322,35 @@ func TestSaveTaskTypeMetaFilePreservesExtensionsAndOmitsDerivedHash(t *testing.T
 		t.Fatalf("unexpected scan_profile_hash on disk: %s", string(rawHash))
 	}
 }
+
+func TestRepositoryWebURL(t *testing.T) {
+	tests := []struct {
+		name string
+		repo Repository
+		want string
+	}{
+		{
+			name: "prefer trimmed HTTPURL over SSH URL",
+			repo: Repository{
+				URL:     "git@ssh.example.com:group/repo.git",
+				HTTPURL: "  https://web.example.com/group/repo.git  ",
+			},
+			want: "https://web.example.com/group/repo.git",
+		},
+		{
+			name: "fallback to trimmed URL when HTTPURL is blank",
+			repo: Repository{
+				URL:     "  git@ssh.example.com:group/repo.git  ",
+				HTTPURL: "   ",
+			},
+			want: "git@ssh.example.com:group/repo.git",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.repo.WebURL(); got != tc.want {
+				t.Fatalf("WebURL() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

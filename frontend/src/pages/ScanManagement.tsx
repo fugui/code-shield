@@ -18,7 +18,7 @@ import { apiUrl, appNavigatePath } from '../config';
 import ReportViewer from '../components/report/ReportViewer';
 import ExecutionLogs from './ExecutionLogs';
 import TriggerLogs from './TriggerLogs';
-import { sshToHttps } from '../utils/urlUtils';
+import { resolveRepoWebUrl } from '../utils/urlUtils';
 
 interface ArchProductOption {
   id: number;
@@ -677,18 +677,21 @@ function ScanManagement() {
                         />
                       </td>
                       <td style={{ fontWeight: 500 }}>
-                        {r.url ? (
-                          <a
-                            href={sshToHttps(r.url)}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{ color: 'var(--primary-color)', textDecoration: 'none' }}
-                          >
-                            {r.name}
-                          </a>
-                        ) : (
-                          r.name
-                        )}
+                        {(() => {
+                          const repoWebUrl = resolveRepoWebUrl(r.http_url, r.url);
+                          return repoWebUrl ? (
+                            <a
+                              href={repoWebUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              style={{ color: 'var(--primary-color)', textDecoration: 'none' }}
+                            >
+                              {r.name}
+                            </a>
+                          ) : (
+                            r.name
+                          );
+                        })()}
                       </td>
                       <td>
                         {(() => {

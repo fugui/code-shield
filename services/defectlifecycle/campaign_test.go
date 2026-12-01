@@ -279,3 +279,52 @@ func TestLedgerTrend_GlobalAggregatesAllRepos(t *testing.T) {
 		t.Fatalf("unexpected repoA trend point: %+v", repoATrend[29])
 	}
 }
+
+func TestCampaignPrefersHTTPURLOverSSHURL(t *testing.T) {
+	db := testdb.SetupIsolatedDB(t, "defectlifecycle_campaign_weburl",
+		&models.TaskReport{}, &models.Repository{}, &models.TaskType{}, &models.User{},
+		&models.Department{}, &models.AnalysisFinding{}, &models.ScanScopeEntry{},
+		&models.Defect{}, &models.DefectAlias{}, &models.DefectObservation{}, &models.DefectEvent{},
+	)
+	repo := models.Repository{
+		Name:    "weburl-demo",
+		URL:     "git@ssh.example.com:group/weburl-demo.git",
+		HTTPURL: "https://web.example.com/group/weburl-demo.git",
+		Branch:  "main",
+	}
+	taskType := models.TaskType{Name: "weburl-campaign", DisplayName: "WebURL Campaign", IsCampaign: true, GovernanceMode: models.GovernanceModeFullLedger}
+	if err := db.Create(&repo).Error; err != nil {
+		t.Fatalf("create repository: %v", err)
+	}
+	if err := db.Create(&taskType).Error; err != nil {
+		t.Fatalf("create task type: %v", err)
+	}
+	report := models.TaskReport{RepoID: repo.ID, TaskTypeID: taskType.ID, Status: models.StatusSuccess}
+	if err := db.Create(&report).Error; err != nil {
+		t.Fatalf("create report: %v", err)
+	}
+	defect := models.Defect{
+		RepoID: repo.ID, TaskTypeID: taskType.ID, Status: DefectStatusActive,
+		CanonicalFingerprint: "fp-weburl", IdentityKind: "EXACT", NormPath: "src/main.go",
+		FirstReportID: report.ID, LastSeenReportID: report.ID,
+	}
+	if err := db.Create(&defect).Error; err != nil {
+		t.Fatalf("create defect: %v", err)
+	}
+
+	page, err := ListCampaignDefects(db, CampaignQuery{TaskTypeID: taskType.ID, RepoID: repo.ID})
+	if err != nil {
+		t.Fatalf("list campaign defects: %v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].RepoURL != repo.HTTPURL {
+		t.Fatalf("expected ListCampaignDefects RepoURL=%q, got %+v", repo.HTTPURL, page.Items)
+	}
+
+	summaries, err := ListLedgerRepoSummaries(db, taskType.ID)
+	if err != nil {
+		t.Fatalf("list ledger repo summaries: %v", err)
+	}
+	if len(summaries) != 1 || summaries[0].RepoURL != repo.HTTPURL {
+		t.Fatalf("expected ListLedgerRepoSummaries RepoURL=%q, got %+v", repo.HTTPURL, summaries)
+	}
+}

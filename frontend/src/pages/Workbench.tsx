@@ -5,7 +5,7 @@ import MemberSearchSelect from '../components/MemberSearchSelect';
 import ReportViewer from '../components/report/ReportViewer';
 import DebateVerdictView from '../components/report/DebateVerdictView';
 import SuggestionMarkdown from '../components/report/SuggestionMarkdown';
-import { sshToHttps } from '../utils/urlUtils';
+import { resolveRepoWebUrl } from '../utils/urlUtils';
 import { extractFirstLineNumber } from '../utils/reportUtils';
 import { useNavigate } from 'react-router-dom';
 import { appNavigatePath } from '../config';
@@ -566,13 +566,16 @@ export default function Workbench() {
 													>
 														{shortName}
 													</span>
-													{repo.url && (
-														<a href={sshToHttps(repo.url)} target="_blank" rel="noreferrer" style={{ color: 'var(--text-secondary)', display: 'inline-flex', flexShrink: 0 }} title={repo.url}>
-															<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-																<path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" />
-															</svg>
-														</a>
-													)}
+													{(() => {
+														const repoWebUrl = resolveRepoWebUrl(repo.http_url, repo.url);
+														return repoWebUrl ? (
+															<a href={repoWebUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--text-secondary)', display: 'inline-flex', flexShrink: 0 }} title={repoWebUrl}>
+																<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+																	<path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" />
+																</svg>
+															</a>
+														) : null;
+													})()}
 												</div>
 											</td>
 											{/* 负责人 */}

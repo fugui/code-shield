@@ -1,1 +1,1 @@
-export { sshToHttps } from '@code/common';
+export { sshToHttps, resolveRepoWebUrl } from '@code/common';

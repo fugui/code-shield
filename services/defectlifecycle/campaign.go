@@ -413,7 +413,7 @@ func ListLedgerRepoSummaries(db *gorm.DB, taskTypeID uint) ([]CampaignRepoSummar
 			}
 		}
 		summaries = append(summaries, CampaignRepoSummary{
-			RepoID: repo.ID, RepoName: repo.Name, RepoURL: repo.URL,
+			RepoID: repo.ID, RepoName: repo.Name, RepoURL: repo.WebURL(),
 			DepartmentID: repo.DepartmentID, Department: deptName, DeptPath: deptPath,
 			OwnerName:   ownerName,
 			TotalIssues: counts.Open, TotalDefects: total,
@@ -608,7 +608,7 @@ func campaignFindings(db *gorm.DB, defects []models.Defect) ([]CampaignFinding, 
 		}
 		repo := repoByID[defect.RepoID]
 		item.RepoName = repo.Name
-		item.RepoURL = repo.URL
+		item.RepoURL = repo.WebURL()
 		item.RepoBranch = repo.Branch
 		if observation, exists := representative[defect.ID]; exists {
 			finding, exists := findingByKey[fmt.Sprintf("%d:%s", observation.ReportID, observation.ObservationGroupUID)]

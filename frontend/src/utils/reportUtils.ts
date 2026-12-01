@@ -1,5 +1,5 @@
 import { CanonicalSeverity, SeverityMeta } from '../types/report';
-import { sshToHttps } from './urlUtils';
+import { resolveRepoWebUrl } from './urlUtils';
 import { AUTH_TOKEN_KEY } from '../config';
 
 export const SEVERITY_CONFIG: Record<CanonicalSeverity, SeverityMeta> = {
@@ -182,7 +182,8 @@ export const getRepoSourceUrl = (
   lineNumber?: string | number
 ): string => {
   if (!repoUrl || !filePath) return '';
-  const webUrl = sshToHttps(repoUrl);
+  const webUrl = resolveRepoWebUrl(repoUrl);
+  if (!webUrl) return '';
   const targetBranch = branch ? branch.trim() : 'master';
   const encodedFilePath = encodeURIComponent(filePath);
   const encodedBranch = encodeURIComponent(targetBranch);

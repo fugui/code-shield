@@ -5,6 +5,7 @@ import { apiUrl } from '../config';
 import { useToast } from './Toast';
 import MemberSearchSelect from './MemberSearchSelect';
 import { buildAIFixURL, extractFirstLineNumber, getAIFixURL, getRepoSourceUrl, isAIFixURLValid } from '../utils/reportUtils';
+import { resolveRepoWebUrl } from '../utils/urlUtils';
 import DebateVerdictView from './report/DebateVerdictView';
 import SuggestionMarkdown from './report/SuggestionMarkdown';
 
@@ -12,6 +13,7 @@ export interface WorkspaceRepoDetails {
   id: number;
   name: string;
   url: string;
+  http_url?: string;
   branch: string;
 }
 
@@ -534,7 +536,7 @@ export default function AuditingWorkspace({
 
   const isEntityMode = governanceMode === 'entity_assessment' || workspaceType === 'ut';
   const sourceUrl = editingFinding ? getRepoSourceUrl(
-    editingFinding.repo?.url ?? editingFinding.repo_url,
+    resolveRepoWebUrl(editingFinding.repo?.http_url || editingFinding.repo_url, editingFinding.repo?.url),
     editingFinding.repo?.branch ?? editingFinding.repo_branch,
     editingFinding.file_path,
     editingFinding.line_number

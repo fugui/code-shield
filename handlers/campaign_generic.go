@@ -390,7 +390,7 @@ func FetchCampaignRepoSummariesByFilter(tt *models.TaskType, keyword, department
 		summaries = append(summaries, DynamicCampaignRepoSummary{
 			RepoID:         repo.ID,
 			RepoName:       repo.Name,
-			RepoURL:        repo.URL,
+			RepoURL:        repo.WebURL(),
 			DepartmentID:   repo.DepartmentID,
 			Department:     repoDept,
 			DeptPath:       repoDeptPath,

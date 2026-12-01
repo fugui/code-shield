@@ -13,7 +13,7 @@ import {
 
 
 import { useToast } from '../components/Toast';
-import { sshToHttps } from '../utils/urlUtils';
+import { resolveRepoWebUrl } from '../utils/urlUtils';
 import ReportViewer from '../components/report/ReportViewer';
 import { TaskNavigationContext } from '../types/report';
 import { apiUrl } from '../config';
@@ -508,13 +508,14 @@ function ReportsOverview() {
                 <td style={{ fontWeight: 500, width: '220px', maxWidth: '220px' }}>
                   {item.repo ? (() => {
                     const shortName = item.repo.name?.includes(':') ? item.repo.name.split(':').pop() : item.repo.name;
-                    return item.repo.url ? (
+                    const repoWebUrl = resolveRepoWebUrl(item.repo.http_url, item.repo.url);
+                    return repoWebUrl ? (
                       <a
-                        href={sshToHttps(item.repo.url)}
+                        href={repoWebUrl}
                         target="_blank"
                         rel="noreferrer"
                         style={{ color: 'var(--primary-color)', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '0.3rem', overflow: 'hidden', maxWidth: '100%' }}
-                        title={item.repo.name + (item.repo.url ? '\n' + item.repo.url : '')}
+                        title={item.repo.name + '\n' + repoWebUrl}
                       >
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', direction: 'rtl', unicodeBidi: 'plaintext', flex: 1 }}>{shortName}</span>
                         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.6, flexShrink: 0 }}>
