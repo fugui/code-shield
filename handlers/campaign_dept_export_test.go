@@ -47,7 +47,7 @@ func TestDynamicCampaignUnclosedDefectsStats(t *testing.T) {
 	repo := models.Repository{
 		Name:         "test-repo-core",
 		URL:          "git@github.com:example/test-repo-core.git",
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 	}
 	assert.NoError(t, db.Create(&repo).Error)
@@ -227,7 +227,7 @@ func TestExportDynamicCampaignDepartments(t *testing.T) {
 	repo := models.Repository{
 		Name:         "cloud-server",
 		URL:          "git@github.com:example/cloud-server.git",
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 	}
 	assert.NoError(t, db.Create(&repo).Error)
@@ -348,7 +348,7 @@ func TestExportDynamicCampaignDepartments_EntityAssessment(t *testing.T) {
 	repo := models.Repository{
 		Name:         "ut-service",
 		URL:          "git@github.com:example/ut-service.git",
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 	}
 	assert.NoError(t, db.Create(&repo).Error)

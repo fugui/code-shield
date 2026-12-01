@@ -18,23 +18,9 @@ import (
 
 var DB *gorm.DB
 
-func InitDB() {
-	var err error
-
-	DB, err = gormdb.Connect(AppConfig.Database, gormdb.Options{
-		ServiceName: "Shield-DB",
-	})
-	if err != nil {
-		log.Fatalf("failed to connect database: %v", err)
-	}
-
-	log.Println("[DB] AutoMigrating database schema...")
-
-	// Auto Migrate
-	err = DB.AutoMigrate(
-		&User{},
-		&Department{},
-		&Repository{},
+// OwnModels 返回 code-shield 自有的 23 张业务模型（严禁在生产启动时迁移 User/Department/Repository/SysAuditLog 等共享表）。
+func OwnModels() []interface{} {
+	return []interface{}{
 		&TaskType{},
 		&TaskTypeRevision{},
 		&TaskReport{},
@@ -52,14 +38,29 @@ func InitDB() {
 		&DefectObservation{},
 		&DefectEvent{},
 		&CampaignFinding{},
-		&SysAuditLog{},
 		&TaskDebateLog{},
 		&RepoFeedbackRule{},
 		&CategoryAliasUsage{},
 		&CategoryRegressionSample{},
 		&CategoryRegressionReview{},
 		&CategoryConfusionMatrix{},
-	)
+	}
+}
+
+func InitDB() {
+	var err error
+
+	DB, err = gormdb.Connect(AppConfig.Database, gormdb.Options{
+		ServiceName: "Shield-DB",
+	})
+	if err != nil {
+		log.Fatalf("failed to connect database: %v", err)
+	}
+
+	log.Println("[DB] AutoMigrating database schema...")
+
+	// 生产启动仅迁移自有表，共享表结构变更由 code-bench 唯一归口管理
+	err = DB.AutoMigrate(OwnModels()...)
 	if err != nil {
 		log.Fatalf("failed to migrate database: %v", err)
 	}
@@ -98,18 +99,20 @@ func InitDB() {
 
 	// The task queue relies on repository URLs. Persist the invariant in the
 	// database as well so out-of-process imports cannot insert blank URLs.
-	if err := DB.Exec(`
-		ALTER TABLE repositories
-		DROP CONSTRAINT IF EXISTS chk_repositories_url_not_blank
-	`).Error; err != nil {
-		log.Fatalf("failed to prepare repositories URL constraint: %v", err)
-	}
-	if err := DB.Exec(`
-		ALTER TABLE repositories
-		ADD CONSTRAINT chk_repositories_url_not_blank
-		CHECK (url IS NOT NULL AND btrim(url) <> '')
-	`).Error; err != nil {
-		log.Fatalf("failed to add repositories URL constraint: %v", err)
+	if DB.Migrator().HasTable(&Repository{}) {
+		if err := DB.Exec(`
+			ALTER TABLE repositories
+			DROP CONSTRAINT IF EXISTS chk_repositories_url_not_blank
+		`).Error; err != nil {
+			log.Fatalf("failed to prepare repositories URL constraint: %v", err)
+		}
+		if err := DB.Exec(`
+			ALTER TABLE repositories
+			ADD CONSTRAINT chk_repositories_url_not_blank
+			CHECK (url IS NOT NULL AND btrim(url) <> '')
+		`).Error; err != nil {
+			log.Fatalf("failed to add repositories URL constraint: %v", err)
+		}
 	}
 
 	// 确保任务类型 campaign_path 的部分唯一索引
@@ -135,6 +138,9 @@ func EnsureActiveTaskReportUniqueIndex(db *gorm.DB) error {
 }
 
 func seedDatabase() {
+	if !DB.Migrator().HasTable(&User{}) {
+		return
+	}
 	var count int64
 	DB.Model(&User{}).Where("email = ?", "admin@code-shield.com").Count(&count)
 	if count == 0 {

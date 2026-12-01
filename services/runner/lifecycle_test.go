@@ -187,7 +187,7 @@ func TestRunTaskSyncLifecyclePersistsFindingsAndReconciliation(t *testing.T) {
 		t.Fatalf("create user: %v", err)
 	}
 	repo := models.Repository{
-		DepartmentID: department.ID,
+		DepartmentID: &department.ID,
 		OwnerID:      user.ID,
 		Name:         unique + "-repo",
 		URL:          "file://" + sourceRepo,
@@ -337,7 +337,7 @@ func TestRunTaskSyncChangeReviewLifecycle(t *testing.T) {
 		t.Fatalf("create user: %v", err)
 	}
 	repo := models.Repository{
-		DepartmentID: department.ID,
+		DepartmentID: &department.ID,
 		OwnerID:      user.ID,
 		Name:         unique + "-repo",
 		URL:          "file://" + sourceRepo,

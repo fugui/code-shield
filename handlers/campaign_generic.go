@@ -286,7 +286,7 @@ func FetchCampaignRepoSummaries(tt *models.TaskType, keyword, department string)
 	var summaries []DynamicCampaignRepoSummary
 	for _, repo := range repos {
 		repoDept := ""
-		if repo.Department.Name != "" {
+		if repo.Department != nil && repo.Department.Name != "" {
 			repoDept = repo.Department.Name
 		}
 		if department != "" && repoDept != department {

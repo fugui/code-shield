@@ -89,7 +89,7 @@ func TestArchCascadeFilterAndScheduleDisambiguation(t *testing.T) {
 
 	// 同名 service_group="gateway"，通过 SubsystemID 区分归属产品 A 与产品 B
 	repoA := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "repo-a-gateway",
 		URL:          "http://example.com/a/gateway.git",
@@ -98,7 +98,7 @@ func TestArchCascadeFilterAndScheduleDisambiguation(t *testing.T) {
 		IsActive:     true,
 	}
 	repoB := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "repo-b-gateway",
 		URL:          "http://example.com/b/gateway.git",
@@ -107,7 +107,7 @@ func TestArchCascadeFilterAndScheduleDisambiguation(t *testing.T) {
 		IsActive:     true,
 	}
 	repoLegacy := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "repo-legacy-group",
 		URL:          "http://example.com/legacy/group.git",

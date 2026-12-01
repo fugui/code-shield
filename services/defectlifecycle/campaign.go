@@ -401,9 +401,13 @@ func ListLedgerRepoSummaries(db *gorm.DB, taskTypeID uint) ([]CampaignRepoSummar
 		if ownerName == "" {
 			ownerName = "已离职/未知"
 		}
+		deptName := ""
+		if repo.Department != nil {
+			deptName = repo.Department.Name
+		}
 		summaries = append(summaries, CampaignRepoSummary{
 			RepoID: repo.ID, RepoName: repo.Name, RepoURL: repo.URL,
-			Department: repo.Department.Name, OwnerName: ownerName,
+			Department: deptName, OwnerName: ownerName,
 			TotalIssues: counts.Open, TotalDefects: total,
 			PassRate: 0, Blocking: counts.Blocking, Critical: counts.Critical,
 			Major: counts.Major, Suggestion: counts.Suggestion,

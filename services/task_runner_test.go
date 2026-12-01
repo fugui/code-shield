@@ -146,7 +146,7 @@ func TestTaskRunnerEarlyFailureLogging(t *testing.T) {
 	defer models.DB.Delete(&models.User{}, user.ID)
 
 	repo := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "test-early-fail-repo-" + ts,
 		URL:          "https://invalid-url-for-test.git",
@@ -377,7 +377,7 @@ func TestSynthesisFailureAndRetries(t *testing.T) {
 	defer models.DB.Delete(&models.User{}, user.ID)
 
 	repo := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "test-synthesis-repo-" + ts,
 		URL:          repoCodesPath,
@@ -874,7 +874,7 @@ func TestCampaignHooks(t *testing.T) {
 	defer models.DB.Delete(&models.User{}, user.ID)
 
 	repo := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "test-repo-" + uniqueSuffix,
 		URL:          "http://xxx.git",
@@ -1135,7 +1135,7 @@ func TestPrepareAndSync_BranchSwitching(t *testing.T) {
 	defer testDB.Delete(&models.TaskType{}, taskType.ID)
 
 	repo := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "test-branch-repo-" + ts,
 		URL:          "file://" + remoteRepoDir,
@@ -1230,7 +1230,7 @@ func TestPrepareAndSync_StaleLockAutoHealing(t *testing.T) {
 	testDB.Create(&taskType)
 
 	repo := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "stale-lock-repo-" + ts,
 		URL:          "file://" + remoteRepoDir,
@@ -1309,7 +1309,7 @@ func TestPrepareAndSync_ConcurrentSafe(t *testing.T) {
 	testDB.Create(&taskType)
 
 	repo := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "concurrent-repo-" + ts,
 		URL:          "file://" + remoteRepoDir,
@@ -1498,7 +1498,7 @@ func TestHandleGenericCampaignHook_LongTitle(t *testing.T) {
 	defer models.DB.Delete(&models.User{}, user.ID)
 
 	repo := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "test-repo-long-" + uniqueSuffix,
 		URL:          "http://xxx.git",
@@ -1592,7 +1592,7 @@ func TestHandleGenericCampaignHook_PartialFailureTolerance(t *testing.T) {
 	defer models.DB.Delete(&models.User{}, user.ID)
 
 	repo := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "test-repo-tol-" + uniqueSuffix,
 		URL:          "http://xxx.git",
@@ -1717,7 +1717,7 @@ func TestHandleGenericCampaign_EntityLifecycle(t *testing.T) {
 	defer models.DB.Delete(&models.User{}, user.ID)
 
 	repo := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "test-repo-entity-" + uniqueSuffix,
 		URL:          "http://entity.git",

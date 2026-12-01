@@ -282,7 +282,7 @@ func ExportRepos(c *gin.Context) {
 	writer.Write([]string{"ID", "代码仓名称", "Repo URL", "归属部门", "负责人ID", "负责人姓名", "分支", "服务组", "创建时间"})
 	for _, r := range repos {
 		deptName := ""
-		if r.Department.Name != "" {
+		if r.Department != nil && r.Department.Name != "" {
 			deptName = r.Department.Name
 		}
 		ownerIDStr := ""

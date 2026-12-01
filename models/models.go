@@ -51,8 +51,8 @@ func ResolveGovernanceMode(raw string) string {
 
 type Repository struct {
 	ID             uint           `gorm:"primaryKey" json:"id"`
-	DepartmentID   uint           `json:"department_id"`
-	Department     Department     `gorm:"foreignKey:DepartmentID" json:"department"`
+	DepartmentID   *uint          `gorm:"index" json:"department_id"`
+	Department     *Department    `gorm:"foreignKey:DepartmentID" json:"department,omitempty"`
 	Name           string         `gorm:"uniqueIndex;not null" json:"name"`
 	ProjectID      string         `gorm:"default:''" json:"project_id"`
 	URL            string         `gorm:"not null" json:"url"`

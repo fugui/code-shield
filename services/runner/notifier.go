@@ -31,7 +31,7 @@ func NotifyTaskResult(repo models.Repository, taskType models.TaskType, result T
 			toEmails = append(toEmails, repo.Owner.Email)
 		}
 
-		if repo.Department.Leader != nil && repo.Department.Leader.Email != "" && repo.Department.Leader.Email != repo.Owner.Email {
+		if repo.Department != nil && repo.Department.Leader != nil && repo.Department.Leader.Email != "" && repo.Department.Leader.Email != repo.Owner.Email {
 			ccEmails = append(ccEmails, repo.Department.Leader.Email)
 		}
 

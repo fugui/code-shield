@@ -48,7 +48,7 @@ func TestGetExecutionLogsPagination(t *testing.T) {
 
 	// Create test repo and test task type
 	repo := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "test-pagination-repo-" + time.Now().Format("150405.000000"),
 		URL:          "http://example.com/pagination-test.git",
@@ -178,7 +178,7 @@ func TestGetDynamicCampaignFindingsStats(t *testing.T) {
 	defer db.Delete(&models.User{}, user.ID)
 
 	repo := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "test-finding-repo-" + time.Now().Format("150405.000000"),
 		URL:          "http://example.com/finding-test.git",
@@ -321,7 +321,7 @@ func TestUpdateDynamicCampaignFindingOperator(t *testing.T) {
 	defer db.Delete(&models.User{}, user.ID)
 
 	repo := models.Repository{
-		DepartmentID: dept.ID,
+		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "test-op-repo-" + time.Now().Format("150405.000000"),
 		URL:          "http://example.com/op-test.git",

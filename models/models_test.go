@@ -210,6 +210,17 @@ func TestPureSchemaInitialization(t *testing.T) {
 		t.Fatalf("expected exactly 27 active core models, got %d", len(allModels))
 	}
 
+	own := OwnModels()
+	if len(own) != 23 {
+		t.Fatalf("expected exactly 23 own models for production AutoMigrate, got %d", len(own))
+	}
+	for _, m := range own {
+		switch m.(type) {
+		case *User, *Department, *Repository, *SysAuditLog:
+			t.Fatalf("OwnModels must not include shared model %T", m)
+		}
+	}
+
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "pure.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("failed to open sqlite db: %v", err)

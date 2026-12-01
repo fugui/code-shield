@@ -62,7 +62,7 @@ func TestTriggerMissingTasksWithFailedStatus(t *testing.T) {
 	repos := make([]models.Repository, 5)
 	for i := 0; i < 5; i++ {
 		repos[i] = models.Repository{
-			DepartmentID: dept.ID,
+			DepartmentID: &dept.ID,
 			OwnerID:      user.ID,
 			Name:         fmt.Sprintf("repo-missing-test-%d-%d", i+1, time.Now().UnixNano()),
 			URL:          fmt.Sprintf("http://example.com/repo-%d.git", i+1),
