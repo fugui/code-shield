@@ -11,6 +11,26 @@ import { apiUrl } from '../config';
 
 const canViewReport = (status: string) => status === 'success' || status === 'degraded';
 
+interface ArchProductOption {
+  id: number;
+  identifier: string;
+  name_cn: string;
+  name_en: string;
+}
+
+interface ArchSubsystemOption {
+  id: number;
+  parent_id?: number | null;
+  identifier: string;
+  name_cn: string;
+  name_en: string;
+  product_name?: string;
+}
+
+function formatOptionLabel(opt: { identifier: string; name_cn?: string; name_en?: string }): string {
+  return opt.name_cn || opt.name_en || opt.identifier;
+}
+
 function ReportsOverview() {
   const { showToast } = useToast();
   const confirm = useConfirm();
@@ -18,6 +38,8 @@ function ReportsOverview() {
 
   // Read filter state from URL search params, falling back to defaults
   const filterTeam = searchParams.get('team') || '';
+  const filterProduct = searchParams.get('prod') || '';
+  const filterSubsystem = searchParams.get('sub') || '';
   const filterServiceGroup = searchParams.get('sg') || '';
   const filterOwner = searchParams.get('owner') || '';
   const filterTaskType = searchParams.get('tt') || '';
@@ -29,6 +51,8 @@ function ReportsOverview() {
   const [teams, setTeams] = useState<any[]>([]);
   const [taskTypes, setTaskTypes] = useState<any[]>([]);
   const [subsystems, setSubsystems] = useState<string[]>([]);
+  const [products, setProducts] = useState<ArchProductOption[]>([]);
+  const [archSubsystems, setArchSubsystems] = useState<ArchSubsystemOption[]>([]);
 
   const [totalItems, setTotalItems] = useState<number>(0);
 
@@ -69,6 +93,15 @@ function ReportsOverview() {
         setSubsystems(groups);
       })
       .catch(console.error);
+    fetch(apiUrl('/api/arch-options'))
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (data) {
+          setProducts(Array.isArray(data.products) ? data.products : []);
+          setArchSubsystems(Array.isArray(data.subsystems) ? data.subsystems : []);
+        }
+      })
+      .catch(console.error);
   }, []);
 
   const fetchOverview = useCallback(() => {
@@ -78,7 +111,12 @@ function ReportsOverview() {
       status: 'success,degraded', // Show complete and coverage-degraded reports
     });
     if (filterTeam) params.append('team_id', filterTeam);
-    if (filterServiceGroup) params.append('service_group', filterServiceGroup);
+    if (filterProduct) params.append('product_id', filterProduct);
+    if (filterSubsystem) {
+      params.append('subsystem_id', filterSubsystem);
+    } else if (filterServiceGroup) {
+      params.append('service_group', filterServiceGroup);
+    }
     if (filterOwner) params.append('owner', filterOwner);
     if (filterTaskType) params.append('task_type_id', filterTaskType);
     if (filterSearch) params.append('search', filterSearch);
@@ -95,7 +133,7 @@ function ReportsOverview() {
         }
       })
       .catch(console.error);
-  }, [page, pageSize, filterTeam, filterServiceGroup, filterOwner, filterTaskType, filterSearch]);
+  }, [page, pageSize, filterTeam, filterProduct, filterSubsystem, filterServiceGroup, filterOwner, filterTaskType, filterSearch]);
 
   useEffect(() => {
     fetchOverview();
@@ -109,10 +147,21 @@ function ReportsOverview() {
       } else {
         next.delete(paramKey);
       }
+      if (paramKey === 'prod') {
+        next.delete('sub');
+        next.delete('sg');
+      } else if (paramKey === 'sub') {
+        next.delete('sg');
+      }
       next.delete('page'); // reset page to 1
       return next;
     }, { replace: true });
   };
+
+  const visibleSubsystems = React.useMemo(() => {
+    if (!filterProduct) return archSubsystems;
+    return archSubsystems.filter(s => String(s.parent_id ?? '') === filterProduct);
+  }, [archSubsystems, filterProduct]);
 
   const urlTaskId = searchParams.get('taskId') || searchParams.get('reportId');
 
@@ -250,19 +299,53 @@ function ReportsOverview() {
     <div>
       {/* Search and Filters */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.5rem', background: 'var(--card-bg)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)', alignItems: 'center' }}>
-        {/* Subsystem */}
+        {/* Product/System */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', minWidth: '150px' }}>
-          <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>子系统</label>
+          <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-secondary)' }}>产品 / 系统</label>
           <select
-            value={filterServiceGroup}
-            onChange={e => handleFilterChange('sg', e.target.value)}
+            value={filterProduct}
+            onChange={e => handleFilterChange('prod', e.target.value)}
             style={{ padding: '0.5rem 0.75rem', borderRadius: '6px', border: '1px solid var(--border-color)', outline: 'none', fontSize: '0.875rem', background: 'var(--bg-color)', color: 'var(--text-color)', cursor: 'pointer' }}
           >
-            <option value="">全部子系统</option>
-            {subsystems.map(sub => (
-              <option key={sub} value={sub}>{sub}</option>
+            <option value="">全部产品/系统</option>
+            {products.map(prod => (
+              <option key={prod.id} value={String(prod.id)}>{formatOptionLabel(prod)}</option>
             ))}
           </select>
+        </div>
+
+        {/* Subsystem */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', minWidth: '160px' }}>
+          <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-secondary)' }}>子系统</label>
+          {archSubsystems.length > 0 ? (
+            <select
+              value={filterSubsystem}
+              onChange={e => handleFilterChange('sub', e.target.value)}
+              style={{ padding: '0.5rem 0.75rem', borderRadius: '6px', border: '1px solid var(--border-color)', outline: 'none', fontSize: '0.875rem', background: 'var(--bg-color)', color: 'var(--text-color)', cursor: 'pointer' }}
+            >
+              <option value="">全部子系统</option>
+              {visibleSubsystems.map(sub => {
+                const label = formatOptionLabel(sub);
+                const display = (!filterProduct && products.length > 1 && sub.product_name)
+                  ? `[${sub.product_name}] ${label}`
+                  : label;
+                return (
+                  <option key={sub.id} value={String(sub.id)}>{display}</option>
+                );
+              })}
+            </select>
+          ) : (
+            <select
+              value={filterServiceGroup}
+              onChange={e => handleFilterChange('sg', e.target.value)}
+              style={{ padding: '0.5rem 0.75rem', borderRadius: '6px', border: '1px solid var(--border-color)', outline: 'none', fontSize: '0.875rem', background: 'var(--bg-color)', color: 'var(--text-color)', cursor: 'pointer' }}
+            >
+              <option value="">全部子系统</option>
+              {subsystems.map(sub => (
+                <option key={sub} value={sub}>{sub}</option>
+              ))}
+            </select>
+          )}
         </div>
 
         {/* Team */}
@@ -317,7 +400,7 @@ function ReportsOverview() {
 
         {/* Reset Filters */}
         <div style={{ display: 'flex', alignItems: 'flex-end', height: '38px', marginTop: 'auto' }}>
-          {(filterTeam || filterServiceGroup || filterOwner || filterTaskType || filterSearch) && (
+          {(filterTeam || filterProduct || filterSubsystem || filterServiceGroup || filterOwner || filterTaskType || filterSearch) && (
             <button
               onClick={() => setSearchParams(new URLSearchParams(), { replace: true })}
               className="btn btn-secondary btn-small"

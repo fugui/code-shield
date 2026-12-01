@@ -26,6 +26,8 @@ func GetTasks(c *gin.Context) {
 		taskTypeID = c.Query("task_type")
 	}
 	teamID := c.Query("team_id")
+	productID := strings.TrimSpace(c.Query("product_id"))
+	subsystemID := strings.TrimSpace(c.Query("subsystem_id"))
 	serviceGroup := c.Query("service_group")
 	owner := c.Query("owner")
 	status := c.Query("status")
@@ -50,9 +52,7 @@ func GetTasks(c *gin.Context) {
 	if teamID != "" {
 		query = query.Where("repositories.department_id = ?", teamID)
 	}
-	if serviceGroup != "" {
-		query = query.Where("repositories.service_group LIKE ?", "%"+serviceGroup+"%")
-	}
+	query = applyRepoArchFilter(models.DB, query, "repositories.", productID, subsystemID, serviceGroup, false)
 	if owner != "" {
 		query = query.Joins("LEFT JOIN users ON repositories.owner_id = users.id").
 			Where("users.name LIKE ? OR users.employee_id LIKE ? OR users.email LIKE ?", "%"+owner+"%", "%"+owner+"%", "%"+owner+"%")
@@ -239,6 +239,8 @@ func GetTaskOverview(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "15"))
 	teamID := c.Query("team_id")
+	productID := strings.TrimSpace(c.Query("product_id"))
+	subsystemID := strings.TrimSpace(c.Query("subsystem_id"))
 	serviceGroup := c.Query("service_group")
 	owner := c.Query("owner")
 	taskTypeID := c.Query("task_type_id")
@@ -256,9 +258,7 @@ func GetTaskOverview(c *gin.Context) {
 	if teamID != "" {
 		query = query.Where("repositories.department_id = ?", teamID)
 	}
-	if serviceGroup != "" {
-		query = query.Where("repositories.service_group LIKE ?", "%"+serviceGroup+"%")
-	}
+	query = applyRepoArchFilter(models.DB, query, "repositories.", productID, subsystemID, serviceGroup, false)
 	if owner != "" {
 		query = query.Joins("LEFT JOIN users ON repositories.owner_id = users.id").
 			Where("users.name LIKE ? OR users.employee_id LIKE ? OR users.email LIKE ?", "%"+owner+"%", "%"+owner+"%", "%"+owner+"%")
@@ -538,6 +538,8 @@ func TriggerMissingTasks(c *gin.Context) {
 	var req struct {
 		TaskTypeID   uint   `json:"task_type_id" binding:"required"`
 		Days         int    `json:"days"`
+		ProductID    *uint  `json:"product_id"`
+		SubsystemID  *uint  `json:"subsystem_id"`
 		ServiceGroup string `json:"service_group"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -551,12 +553,18 @@ func TriggerMissingTasks(c *gin.Context) {
 		return
 	}
 
-	// 1. Find all active repositories (optionally filtered by service_group)
-	var repos []models.Repository
-	dbQuery := models.DB.Where("is_active = ?", true)
-	if req.ServiceGroup != "" {
-		dbQuery = dbQuery.Where("service_group = ?", req.ServiceGroup)
+	var prodIDStr, subIDStr string
+	if req.ProductID != nil && *req.ProductID > 0 {
+		prodIDStr = strconv.FormatUint(uint64(*req.ProductID), 10)
 	}
+	if req.SubsystemID != nil && *req.SubsystemID > 0 {
+		subIDStr = strconv.FormatUint(uint64(*req.SubsystemID), 10)
+	}
+
+	// 1. Find all active repositories (optionally filtered by product_id / subsystem_id / service_group)
+	var repos []models.Repository
+	dbQuery := models.DB.Model(&models.Repository{}).Where("is_active = ?", true)
+	dbQuery = applyRepoArchFilter(models.DB, dbQuery, "repositories.", prodIDStr, subIDStr, req.ServiceGroup, true)
 	if err := dbQuery.Find(&repos).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取代码仓失败: " + err.Error()})
 		return
@@ -623,12 +631,33 @@ func TriggerMissingTasks(c *gin.Context) {
 		targetMode = "missing_days"
 		targetSummary = fmt.Sprintf("快速补扫: 过去 %d 天未扫代码仓 (共 %d 个)", req.Days, len(targetRepos))
 	}
-	if req.ServiceGroup != "" {
+	if req.ProductID != nil && *req.ProductID > 0 {
+		prodLabel := fmt.Sprintf("#%d", *req.ProductID)
+		if models.DB.Migrator().HasTable(&models.ArchitectureElement{}) {
+			var prodElem models.ArchitectureElement
+			if err := models.DB.First(&prodElem, *req.ProductID).Error; err == nil {
+				prodLabel = archDisplayName(prodElem)
+			}
+		}
+		targetSummary += fmt.Sprintf(" [产品: %s]", prodLabel)
+	}
+	if req.SubsystemID != nil && *req.SubsystemID > 0 {
+		subLabel := fmt.Sprintf("#%d", *req.SubsystemID)
+		if models.DB.Migrator().HasTable(&models.ArchitectureElement{}) {
+			var subElem models.ArchitectureElement
+			if err := models.DB.First(&subElem, *req.SubsystemID).Error; err == nil {
+				subLabel = archDisplayName(subElem)
+			}
+		}
+		targetSummary += fmt.Sprintf(" [子系统: %s]", subLabel)
+	} else if req.ServiceGroup != "" {
 		targetSummary += fmt.Sprintf(" [服务组件: %s]", req.ServiceGroup)
 	}
 
 	filterParamsBytes, _ := json.Marshal(map[string]interface{}{
 		"days":          req.Days,
+		"product_id":    req.ProductID,
+		"subsystem_id":  req.SubsystemID,
 		"service_group": req.ServiceGroup,
 	})
 

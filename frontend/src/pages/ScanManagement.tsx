@@ -5,11 +5,31 @@ import { Pagination, usePagination, useConfirm, EmptyState } from '@code/common'
 
 import ScheduleSidebar, { ScheduleFormData } from '../components/ScheduleSidebar';
 import { useToast } from '../components/Toast';
-import { appNavigatePath } from '../config';
+import { apiUrl, appNavigatePath } from '../config';
 import ReportViewer from '../components/report/ReportViewer';
 import ExecutionLogs from './ExecutionLogs';
 import TriggerLogs from './TriggerLogs';
 import { sshToHttps } from '../utils/urlUtils';
+
+interface ArchProductOption {
+  id: number;
+  identifier: string;
+  name_cn: string;
+  name_en: string;
+}
+
+interface ArchSubsystemOption {
+  id: number;
+  parent_id?: number | null;
+  identifier: string;
+  name_cn: string;
+  name_en: string;
+  product_name?: string;
+}
+
+function formatArchOptionLabel(opt: { identifier: string; name_cn?: string; name_en?: string }): string {
+  return opt.name_cn || opt.name_en || opt.identifier;
+}
 
 type ScanTab = 'trigger' | 'schedules' | 'logs' | 'audit';
 
@@ -35,8 +55,12 @@ function ScanManagement() {
   const [repos, setRepos] = useState<any[]>([]);
   const [teams, setTeams] = useState<any[]>([]);
   const [taskTypes, setTaskTypes] = useState<any[]>([]);
+  const [archProducts, setArchProducts] = useState<ArchProductOption[]>([]);
+  const [archSubsystems, setArchSubsystems] = useState<ArchSubsystemOption[]>([]);
   const [selectedRepoIds, setSelectedRepoIds] = useState<number[]>([]);
   const [openBatchMenu, setOpenBatchMenu] = useState(false);
+  const [filterProduct, setFilterProduct] = useState('');
+  const [filterSubsystem, setFilterSubsystem] = useState('');
   const [filterTeam, setFilterTeam] = useState('');
   const [filterSearch, setFilterSearch] = useState('');
   const [recentLogs, setRecentLogs] = useState<any[]>([]);
@@ -50,6 +74,8 @@ function ScanManagement() {
   const [editingSchedule, setEditingSchedule] = useState<any>(null);
   const [gapTaskTypeId, setGapTaskTypeId] = useState<string>('');
   const [gapDays, setGapDays] = useState<number>(7);
+  const [gapProductId, setGapProductId] = useState<string>('');
+  const [gapSubsystemId, setGapSubsystemId] = useState<string>('');
   const [gapServiceGroup, setGapServiceGroup] = useState<string>('');
 
   const subsystems = React.useMemo(() => {
@@ -57,6 +83,33 @@ function ScanManagement() {
     groups.sort((a, b) => a.localeCompare(b));
     return groups;
   }, [repos]);
+
+  const subsystemMap = React.useMemo(() => {
+    const map = new Map<number, ArchSubsystemOption>();
+    archSubsystems.forEach(s => map.set(s.id, s));
+    return map;
+  }, [archSubsystems]);
+
+  const triggerSubsystems = React.useMemo(() => {
+    if (!filterProduct) return archSubsystems;
+    return archSubsystems.filter(s => String(s.parent_id ?? '') === filterProduct);
+  }, [archSubsystems, filterProduct]);
+
+  const gapSubsystems = React.useMemo(() => {
+    if (!gapProductId) return archSubsystems;
+    return archSubsystems.filter(s => String(s.parent_id ?? '') === gapProductId);
+  }, [archSubsystems, gapProductId]);
+
+  const fetchArchOptions = async () => {
+    try {
+      const res = await fetch(apiUrl('/api/arch-options'));
+      if (res.ok) {
+        const data = await res.json();
+        setArchProducts(Array.isArray(data.products) ? data.products : []);
+        setArchSubsystems(Array.isArray(data.subsystems) ? data.subsystems : []);
+      }
+    } catch (err) { console.error(err); }
+  };
 
   const fetchRepos = async () => {
     try {
@@ -104,6 +157,7 @@ function ScanManagement() {
   useEffect(() => {
     fetchTeams();
     fetchTaskTypes();
+    fetchArchOptions();
     if (activeTab === 'trigger') fetchRepos();
     if (activeTab === 'schedules') { fetchSchedules(); fetchRepos(); }
   }, [activeTab]);
@@ -119,6 +173,19 @@ function ScanManagement() {
   // Filter repos
   const filteredRepos = repos.filter(r => {
     if (filterTeam && String(r.department_id) !== filterTeam) return false;
+    if (filterSubsystem) {
+      if (archSubsystems.length > 0) {
+        const subObj = subsystemMap.get(Number(filterSubsystem));
+        const matchByID = r.subsystem_id && String(r.subsystem_id) === filterSubsystem;
+        const matchByLegacySG = !r.subsystem_id && subObj && [subObj.identifier, subObj.name_cn, subObj.name_en].some(k => k && k.toLowerCase() === String(r.service_group || '').toLowerCase());
+        if (!matchByID && !matchByLegacySG) return false;
+      } else if (String(r.service_group || '') !== filterSubsystem) {
+        return false;
+      }
+    } else if (filterProduct) {
+      const allowedSubIds = new Set(triggerSubsystems.map(s => s.id));
+      if (!r.subsystem_id || !allowedSubIds.has(Number(r.subsystem_id))) return false;
+    }
     if (filterSearch && !r.name.toLowerCase().includes(filterSearch.toLowerCase())) return false;
     return true;
   });
@@ -247,14 +314,20 @@ function ScanManagement() {
     if (!gapTaskTypeId) return;
     try {
       showToast(gapDays === 0 ? '正在为目标代码仓触发全量扫描任务...' : '正在分析漏扫代码仓，并触发补扫任务...', 'info');
-      const res = await fetch('/api/tasks/trigger-missing', {
+      const payload: Record<string, unknown> = {
+        task_type_id: Number(gapTaskTypeId),
+        days: gapDays,
+      };
+      if (gapProductId) payload.product_id = Number(gapProductId);
+      if (gapSubsystemId) {
+        payload.subsystem_id = Number(gapSubsystemId);
+      } else if (gapServiceGroup) {
+        payload.service_group = gapServiceGroup;
+      }
+      const res = await fetch(apiUrl('/api/tasks/trigger-missing'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          task_type_id: Number(gapTaskTypeId),
-          days: gapDays,
-          service_group: gapServiceGroup
-        })
+        body: JSON.stringify(payload)
       });
       const data = await res.json();
       if (res.ok) {
@@ -393,6 +466,51 @@ function ScanManagement() {
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
             <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+              <select
+                value={filterProduct}
+                onChange={e => {
+                  setFilterProduct(e.target.value);
+                  setFilterSubsystem('');
+                  setPage(1);
+                }}
+                style={{ padding: '0.5rem', borderRadius: '4px', border: '1px solid var(--border-color)', outline: 'none' }}
+              >
+                <option value="">全部产品/系统</option>
+                {archProducts.map(p => (
+                  <option key={p.id} value={String(p.id)}>{formatArchOptionLabel(p)}</option>
+                ))}
+              </select>
+              {archSubsystems.length > 0 ? (
+                <select
+                  value={filterSubsystem}
+                  onChange={e => {
+                    setFilterSubsystem(e.target.value);
+                    setPage(1);
+                  }}
+                  style={{ padding: '0.5rem', borderRadius: '4px', border: '1px solid var(--border-color)', outline: 'none' }}
+                >
+                  <option value="">全部子系统</option>
+                  {triggerSubsystems.map(s => {
+                    const label = formatArchOptionLabel(s);
+                    const display = (!filterProduct && archProducts.length > 1 && s.product_name)
+                      ? `[${s.product_name}] ${label}`
+                      : label;
+                    return <option key={s.id} value={String(s.id)}>{display}</option>;
+                  })}
+                </select>
+              ) : (
+                <select
+                  value={filterSubsystem}
+                  onChange={e => {
+                    setFilterSubsystem(e.target.value);
+                    setPage(1);
+                  }}
+                  style={{ padding: '0.5rem', borderRadius: '4px', border: '1px solid var(--border-color)', outline: 'none' }}
+                >
+                  <option value="">全部子系统</option>
+                  {subsystems.map(sub => <option key={sub} value={sub}>{sub}</option>)}
+                </select>
+              )}
               <select
                 value={filterTeam}
                 onChange={e => {
@@ -542,7 +660,18 @@ function ScanManagement() {
                       </td>
                       <td>{r.department?.name || teams.find(t => t.id === r.department_id)?.name || '-'}</td>
                       <td>{r.owner?.name || r.owner_id || '-'}</td>
-                      <td style={{ color: 'var(--color-text-muted)' }}>{r.service_group || '-'}</td>
+                      <td style={{ color: 'var(--color-text-muted)' }}>
+                        {(() => {
+                          const subObj = r.subsystem_id ? subsystemMap.get(Number(r.subsystem_id)) : undefined;
+                          if (subObj) {
+                            const label = formatArchOptionLabel(subObj);
+                            return archProducts.length > 1 && subObj.product_name
+                              ? `${subObj.product_name} / ${label}`
+                              : label;
+                          }
+                          return r.service_group || '-';
+                        })()}
+                      </td>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                           <span style={{ fontWeight: 600, color: r.report_count > 0 ? 'var(--primary-color)' : 'var(--color-text-muted)' }}>
@@ -671,17 +800,51 @@ function ScanManagement() {
               </div>
 
               <div style={{ flex: '1', minWidth: '150px' }}>
-                <label className="sidebar-label" style={{ marginBottom: '0.5rem', fontWeight: 600 }}>子系统</label>
+                <label className="sidebar-label" style={{ marginBottom: '0.5rem', fontWeight: 600 }}>产品 / 系统</label>
                 <select
-                  value={gapServiceGroup}
-                  onChange={e => setGapServiceGroup(e.target.value)}
+                  value={gapProductId}
+                  onChange={e => {
+                    setGapProductId(e.target.value);
+                    setGapSubsystemId('');
+                  }}
                   style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', fontSize: '0.875rem', height: '40px' }}
                 >
-                  <option value="">全部子系统</option>
-                  {subsystems.map(sub => (
-                    <option key={sub} value={sub}>{sub}</option>
+                  <option value="">全部产品/系统</option>
+                  {archProducts.map(prod => (
+                    <option key={prod.id} value={String(prod.id)}>{formatArchOptionLabel(prod)}</option>
                   ))}
                 </select>
+              </div>
+
+              <div style={{ flex: '1', minWidth: '150px' }}>
+                <label className="sidebar-label" style={{ marginBottom: '0.5rem', fontWeight: 600 }}>子系统</label>
+                {archSubsystems.length > 0 ? (
+                  <select
+                    value={gapSubsystemId}
+                    onChange={e => setGapSubsystemId(e.target.value)}
+                    style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', fontSize: '0.875rem', height: '40px' }}
+                  >
+                    <option value="">全部子系统</option>
+                    {gapSubsystems.map(sub => {
+                      const label = formatArchOptionLabel(sub);
+                      const display = (!gapProductId && archProducts.length > 1 && sub.product_name)
+                        ? `[${sub.product_name}] ${label}`
+                        : label;
+                      return <option key={sub.id} value={String(sub.id)}>{display}</option>;
+                    })}
+                  </select>
+                ) : (
+                  <select
+                    value={gapServiceGroup}
+                    onChange={e => setGapServiceGroup(e.target.value)}
+                    style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', fontSize: '0.875rem', height: '40px' }}
+                  >
+                    <option value="">全部子系统</option>
+                    {subsystems.map(sub => (
+                      <option key={sub} value={sub}>{sub}</option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <button
@@ -816,6 +979,8 @@ function ScanManagement() {
             editingSchedule={editingSchedule}
             teams={teams}
             repos={repos}
+            products={archProducts}
+            archSubsystems={archSubsystems}
           />
         </div>
       )}

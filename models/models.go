@@ -60,6 +60,7 @@ type Repository struct {
 	OwnerID        uint           `json:"owner_id"`
 	Owner          User           `gorm:"foreignKey:OwnerID" json:"owner"`
 	Branch         string         `gorm:"default:master" json:"branch"`
+	SubsystemID    *uint          `gorm:"index" json:"subsystem_id"`
 	ServiceGroup   string         `gorm:"size:30" json:"service_group"`
 	RelatedMembers datatypes.JSON `json:"related_members"` // Optional related members (receives CC emails)
 	IsActive       bool           `gorm:"default:true" json:"is_active"`
@@ -1561,4 +1562,27 @@ func EnsureDefectSlotIndexes(db *gorm.DB) error {
 		ON defects (repo_id, task_type_id, slot_key, status);
 	`)
 	return nil
+}
+
+// ArchitectureElement 映射平台共享架构元素表 architecture_elements（本服务只读查询，严禁加入 AutoMigrate）
+type ArchitectureElement struct {
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	Identifier   string    `gorm:"not null" json:"identifier"`
+	NameCn       string    `gorm:"not null" json:"name_cn"`
+	NameEn       string    `gorm:"not null" json:"name_en"`
+	Type         string    `gorm:"not null" json:"type"` // "product" | "subsystem" | "group" | "module"
+	ParentID     *uint     `gorm:"index" json:"parent_id"`
+	OwnerID      *uint     `json:"owner_id"`
+	RepoID       *uint     `gorm:"index" json:"repo_id"`
+	Subdirectory string    `gorm:"default:''" json:"subdirectory"`
+	BuildDir     string    `gorm:"size:255;default:''" json:"build_dir"`
+	Artifacts    string    `gorm:"type:text;default:''" json:"artifacts"`
+	FDCode       string    `gorm:"column:fd_code;size:10;default:''" json:"fd_code"`
+	Description  string    `gorm:"default:''" json:"description"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+func (ArchitectureElement) TableName() string {
+	return "architecture_elements"
 }

@@ -6,10 +6,188 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
+
+// ArchProductOption 表示顶层产品/系统候选项 DTO
+type ArchProductOption struct {
+	ID         uint   `json:"id"`
+	Identifier string `json:"identifier"`
+	NameCn     string `json:"name_cn"`
+	NameEn     string `json:"name_en"`
+}
+
+// ArchSubsystemOption 表示隶属于某产品的子系统候选项 DTO
+type ArchSubsystemOption struct {
+	ID          uint   `json:"id"`
+	ParentID    *uint  `json:"parent_id"`
+	Identifier  string `json:"identifier"`
+	NameCn      string `json:"name_cn"`
+	NameEn      string `json:"name_en"`
+	ProductName string `json:"product_name"`
+}
+
+func archDisplayName(el models.ArchitectureElement) string {
+	if s := strings.TrimSpace(el.NameCn); s != "" {
+		return s
+	}
+	if s := strings.TrimSpace(el.NameEn); s != "" {
+		return s
+	}
+	return strings.TrimSpace(el.Identifier)
+}
+
+func collectArchElementKeys(el models.ArchitectureElement) []string {
+	seen := make(map[string]struct{}, 3)
+	out := make([]string, 0, 3)
+	for _, raw := range []string{el.Identifier, el.NameCn, el.NameEn} {
+		k := strings.ToLower(strings.TrimSpace(raw))
+		if k != "" {
+			if _, ok := seen[k]; !ok {
+				seen[k] = struct{}{}
+				out = append(out, k)
+			}
+		}
+	}
+	return out
+}
+
+// GetArchOptions 返回共享架构元素表中的产品/系统与子系统两级联动选项
+func GetArchOptions(c *gin.Context) {
+	if models.DB == nil || !models.DB.Migrator().HasTable(&models.ArchitectureElement{}) {
+		c.JSON(http.StatusOK, gin.H{
+			"products":   []ArchProductOption{},
+			"subsystems": []ArchSubsystemOption{},
+		})
+		return
+	}
+
+	var products []models.ArchitectureElement
+	if err := models.DB.Where("type = ?", "product").Order("id ASC").Find(&products).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询产品列表失败: " + err.Error()})
+		return
+	}
+
+	var subsystems []models.ArchitectureElement
+	if err := models.DB.Where("type = ?", "subsystem").Order("parent_id ASC, name_cn ASC, identifier ASC").Find(&subsystems).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询子系统列表失败: " + err.Error()})
+		return
+	}
+
+	prodNameMap := make(map[uint]string, len(products))
+	prodOpts := make([]ArchProductOption, 0, len(products))
+	for _, p := range products {
+		prodNameMap[p.ID] = archDisplayName(p)
+		prodOpts = append(prodOpts, ArchProductOption{
+			ID:         p.ID,
+			Identifier: p.Identifier,
+			NameCn:     p.NameCn,
+			NameEn:     p.NameEn,
+		})
+	}
+
+	subOpts := make([]ArchSubsystemOption, 0, len(subsystems))
+	for _, s := range subsystems {
+		prodName := ""
+		if s.ParentID != nil {
+			prodName = prodNameMap[*s.ParentID]
+		}
+		subOpts = append(subOpts, ArchSubsystemOption{
+			ID:          s.ID,
+			ParentID:    s.ParentID,
+			Identifier:  s.Identifier,
+			NameCn:      s.NameCn,
+			NameEn:      s.NameEn,
+			ProductName: prodName,
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"products":   prodOpts,
+		"subsystems": subOpts,
+	})
+}
+
+// applyRepoArchFilter 根据 product_id / subsystem_id / legacy service_group 统一组装仓库查询条件
+func applyRepoArchFilter(db *gorm.DB, query *gorm.DB, tablePrefix string, productIDStr string, subsystemIDStr string, serviceGroup string, exactServiceGroup bool) *gorm.DB {
+	subCol := tablePrefix + "subsystem_id"
+	sgCol := tablePrefix + "service_group"
+	hasArchTable := db != nil && db.Migrator().HasTable(&models.ArchitectureElement{})
+
+	if subsystemIDStr != "" {
+		if subID, err := strconv.ParseUint(subsystemIDStr, 10, 64); err == nil && subID > 0 {
+			if hasArchTable {
+				var subElem models.ArchitectureElement
+				if err := db.Where("id = ? AND type = ?", uint(subID), "subsystem").First(&subElem).Error; err == nil {
+					keys := collectArchElementKeys(subElem)
+					if len(keys) > 0 {
+						return query.Where(
+							fmt.Sprintf("(%s = ? OR (%s IS NULL AND LOWER(%s) IN ?))", subCol, subCol, sgCol),
+							uint(subID), keys,
+						)
+					}
+				}
+			}
+			return query.Where(fmt.Sprintf("%s = ?", subCol), uint(subID))
+		}
+	}
+
+	if productIDStr != "" {
+		if prodID, err := strconv.ParseUint(productIDStr, 10, 64); err == nil && prodID > 0 {
+			if !hasArchTable {
+				return query.Where("1 = 0")
+			}
+			var subs []models.ArchitectureElement
+			if err := db.Where("type = ? AND parent_id = ?", "subsystem", uint(prodID)).Find(&subs).Error; err != nil || len(subs) == 0 {
+				return query.Where("1 = 0")
+			}
+			subIDs := make([]uint, 0, len(subs))
+			candKeys := make([]string, 0, len(subs)*2)
+			for _, s := range subs {
+				subIDs = append(subIDs, s.ID)
+				candKeys = append(candKeys, collectArchElementKeys(s)...)
+			}
+			// 检查全局所有子系统，避免把跨产品重名 service_group 的历史未绑定仓误归入当前产品
+			var allSubs []models.ArchitectureElement
+			globalKeyCount := make(map[string]int)
+			if err := db.Where("type = ?", "subsystem").Find(&allSubs).Error; err == nil {
+				for _, s := range allSubs {
+					for _, k := range collectArchElementKeys(s) {
+						globalKeyCount[k]++
+					}
+				}
+			}
+			uniqueKeys := make([]string, 0, len(candKeys))
+			seenUnique := make(map[string]struct{})
+			for _, k := range candKeys {
+				if globalKeyCount[k] <= 1 {
+					if _, ok := seenUnique[k]; !ok {
+						seenUnique[k] = struct{}{}
+						uniqueKeys = append(uniqueKeys, k)
+					}
+				}
+			}
+			if len(uniqueKeys) > 0 {
+				return query.Where(
+					fmt.Sprintf("(%s IN ? OR (%s IS NULL AND LOWER(%s) IN ?))", subCol, subCol, sgCol),
+					subIDs, uniqueKeys,
+				)
+			}
+			return query.Where(fmt.Sprintf("%s IN ?", subCol), subIDs)
+		}
+	}
+
+	if serviceGroup != "" {
+		if exactServiceGroup {
+			return query.Where(fmt.Sprintf("%s = ?", sgCol), serviceGroup)
+		}
+		return query.Where(fmt.Sprintf("%s LIKE ?", sgCol), "%"+serviceGroup+"%")
+	}
+	return query
+}
 
 func GetRepos(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -18,6 +196,8 @@ func GetRepos(c *gin.Context) {
 	if deptID == "" {
 		deptID = c.Query("team_id") // fallback
 	}
+	productID := strings.TrimSpace(c.Query("product_id"))
+	subsystemID := strings.TrimSpace(c.Query("subsystem_id"))
 	serviceGroup := c.Query("service_group")
 	owner := c.Query("owner")
 
@@ -36,9 +216,7 @@ func GetRepos(c *gin.Context) {
 	if deptID != "" {
 		query = query.Where("department_id = ?", deptID)
 	}
-	if serviceGroup != "" {
-		query = query.Where("service_group LIKE ?", "%"+serviceGroup+"%")
-	}
+	query = applyRepoArchFilter(models.DB, query, "repositories.", productID, subsystemID, serviceGroup, false)
 	if owner != "" {
 		query = query.Joins("LEFT JOIN users ON repositories.owner_id = users.id").
 			Where("users.name LIKE ? OR users.employee_id LIKE ? OR users.email LIKE ?", "%"+owner+"%", "%"+owner+"%", "%"+owner+"%")

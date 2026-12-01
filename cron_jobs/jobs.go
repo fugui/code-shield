@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -221,21 +222,58 @@ func ExecuteScheduleContextWithOperator(schedID uint, triggerSource string, oper
 	switch sched.TargetMode {
 	case "all":
 		// no additional filters
+	case "product":
+		var productIDs []uint
+		_ = json.Unmarshal(sched.TargetValues, &productIDs)
+		if len(productIDs) > 0 && models.DB.Migrator().HasTable(&models.ArchitectureElement{}) {
+			var subIDs []uint
+			if err := models.DB.Model(&models.ArchitectureElement{}).
+				Where("type = ? AND parent_id IN ?", "subsystem", productIDs).
+				Pluck("id", &subIDs).Error; err == nil && len(subIDs) > 0 {
+				query = query.Where("subsystem_id IN ?", subIDs)
+			} else {
+				query = query.Where("1 = 0")
+			}
+		} else {
+			query = query.Where("1 = 0")
+		}
 	case "service_group":
+		var rawItems []interface{}
+		_ = json.Unmarshal(sched.TargetValues, &rawItems)
+		var subIDs []uint
 		var groups []string
-		json.Unmarshal(sched.TargetValues, &groups)
-		if len(groups) > 0 {
+		for _, item := range rawItems {
+			switch v := item.(type) {
+			case float64:
+				if v > 0 {
+					subIDs = append(subIDs, uint(v))
+				}
+			case string:
+				if trimmed := strings.TrimSpace(v); trimmed != "" {
+					if parsed, err := strconv.ParseUint(trimmed, 10, 64); err == nil && parsed > 0 {
+						subIDs = append(subIDs, uint(parsed))
+					} else {
+						groups = append(groups, trimmed)
+					}
+				}
+			}
+		}
+		if len(subIDs) > 0 && len(groups) > 0 {
+			query = query.Where("subsystem_id IN ? OR service_group IN ?", subIDs, groups)
+		} else if len(subIDs) > 0 {
+			query = query.Where("subsystem_id IN ?", subIDs)
+		} else if len(groups) > 0 {
 			query = query.Where("service_group IN ?", groups)
 		}
 	case "team":
 		var teamIDs []uint
-		json.Unmarshal(sched.TargetValues, &teamIDs)
+		_ = json.Unmarshal(sched.TargetValues, &teamIDs)
 		if len(teamIDs) > 0 {
 			query = query.Where("department_id IN ?", teamIDs)
 		}
 	case "specific":
 		var repoIDs []uint
-		json.Unmarshal(sched.TargetValues, &repoIDs)
+		_ = json.Unmarshal(sched.TargetValues, &repoIDs)
 		if len(repoIDs) > 0 {
 			query = query.Where("id IN ?", repoIDs)
 		}

@@ -143,6 +143,7 @@ func main() {
 
 				api.GET("/repos", handlers.GetRepos)
 				api.GET("/repos/export", handlers.ExportRepos)
+				api.GET("/arch-options", handlers.GetArchOptions)
 
 				api.GET("/config", handlers.GetConfig)
 
