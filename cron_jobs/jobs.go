@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	depttree "code-common/backend/depttree"
 	"code-shield/models"
 	"code-shield/services"
 	"code-shield/services/defectlifecycle"
@@ -269,7 +270,11 @@ func ExecuteScheduleContextWithOperator(schedID uint, triggerSource string, oper
 		var teamIDs []uint
 		_ = json.Unmarshal(sched.TargetValues, &teamIDs)
 		if len(teamIDs) > 0 {
-			query = query.Where("department_id IN ?", teamIDs)
+			if expandedIDs, err := depttree.ResolveSubtreeIDsMulti(models.DB, teamIDs); err == nil && len(expandedIDs) > 0 {
+				query = query.Where("department_id IN ?", expandedIDs)
+			} else {
+				query = query.Where("department_id IN ?", teamIDs)
+			}
 		}
 	case "specific":
 		var repoIDs []uint

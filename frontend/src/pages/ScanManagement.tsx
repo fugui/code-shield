@@ -1,6 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Pagination, usePagination, useConfirm, EmptyState } from '@code/common';
+import {
+  Pagination,
+  usePagination,
+  useConfirm,
+  EmptyState,
+  DepartmentTreeSelect,
+  getDepartmentDisplayPath,
+  getShortDepartmentPath,
+  type Department,
+} from '@code/common';
 
 
 import ScheduleSidebar, { ScheduleFormData } from '../components/ScheduleSidebar';
@@ -53,7 +62,7 @@ function ScanManagement() {
 
   // --- Manual Trigger State ---
   const [repos, setRepos] = useState<any[]>([]);
-  const [teams, setTeams] = useState<any[]>([]);
+  const [teams, setTeams] = useState<Department[]>([]);
   const [taskTypes, setTaskTypes] = useState<any[]>([]);
   const [archProducts, setArchProducts] = useState<ArchProductOption[]>([]);
   const [archSubsystems, setArchSubsystems] = useState<ArchSubsystemOption[]>([]);
@@ -61,7 +70,7 @@ function ScanManagement() {
   const [openBatchMenu, setOpenBatchMenu] = useState(false);
   const [filterProduct, setFilterProduct] = useState('');
   const [filterSubsystem, setFilterSubsystem] = useState('');
-  const [filterTeam, setFilterTeam] = useState('');
+  const [filterTeam, setFilterTeam] = useState<number | null>(null);
   const [filterSearch, setFilterSearch] = useState('');
   const [recentLogs, setRecentLogs] = useState<any[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -170,9 +179,31 @@ function ScanManagement() {
     }
   }, [activeTab]);
 
+  const selectedTeamSubtreeIds = React.useMemo(() => {
+    if (filterTeam === null || filterTeam === 0) return null;
+    const allowed = new Set<number>([filterTeam]);
+    const queue: number[] = [filterTeam];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const d of teams) {
+        if (d.parent_id === cur && !allowed.has(d.id)) {
+          allowed.add(d.id);
+          queue.push(d.id);
+        }
+      }
+    }
+    return allowed;
+  }, [teams, filterTeam]);
+
   // Filter repos
   const filteredRepos = repos.filter(r => {
-    if (filterTeam && String(r.department_id) !== filterTeam) return false;
+    if (filterTeam !== null) {
+      if (filterTeam === 0) {
+        if (r.department_id) return false;
+      } else if (!r.department_id || !selectedTeamSubtreeIds?.has(Number(r.department_id))) {
+        return false;
+      }
+    }
     if (filterSubsystem) {
       if (archSubsystems.length > 0) {
         const subObj = subsystemMap.get(Number(filterSubsystem));
@@ -511,17 +542,18 @@ function ScanManagement() {
                   {subsystems.map(sub => <option key={sub} value={sub}>{sub}</option>)}
                 </select>
               )}
-              <select
+              <DepartmentTreeSelect
+                departments={teams}
                 value={filterTeam}
-                onChange={e => {
-                  setFilterTeam(e.target.value);
+                onChange={val => {
+                  setFilterTeam(val);
                   setPage(1);
                 }}
-                style={{ padding: '0.5rem', borderRadius: '4px', border: '1px solid var(--border-color)', outline: 'none' }}
-              >
-                <option value="">全部部门</option>
-                {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-              </select>
+                includeUnassigned
+                unassignedLabel="未分配部门"
+                placeholder="全部部门"
+                style={{ minWidth: 200 }}
+              />
               <input
                 type="text"
                 placeholder="搜索代码仓名称..."
@@ -658,7 +690,14 @@ function ScanManagement() {
                           r.name
                         )}
                       </td>
-                      <td>{r.department?.name || teams.find(t => t.id === r.department_id)?.name || '-'}</td>
+                      <td>
+                        {(() => {
+                          const deptObj = r.department || teams.find(t => t.id === r.department_id);
+                          const fullPath = getDepartmentDisplayPath(deptObj);
+                          if (!fullPath) return <span style={{ color: 'var(--color-text-muted)' }}>未分配部门</span>;
+                          return <span title={fullPath}>{getShortDepartmentPath(fullPath, 2)}</span>;
+                        })()}
+                      </td>
                       <td>{r.owner?.name || r.owner_id || '-'}</td>
                       <td style={{ color: 'var(--color-text-muted)' }}>
                         {(() => {

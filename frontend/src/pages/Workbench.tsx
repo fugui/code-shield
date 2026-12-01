@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Drawer, EmptyState } from '@code/common';
+import { Drawer, EmptyState, getDepartmentDisplayPath, getShortDepartmentPath } from '@code/common';
 import { useToast } from '../components/Toast';
 import MemberSearchSelect from '../components/MemberSearchSelect';
 import ReportViewer from '../components/report/ReportViewer';
@@ -490,11 +490,17 @@ export default function Workbench() {
 					</svg>
 					<h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--text-color)' }}>
 						团队代码仓报告概况
-						{myInfo?.department?.name && (
-							<span style={{ fontWeight: 400, color: 'var(--text-secondary)', fontSize: '0.85rem', marginLeft: '0.5rem' }}>
-								({myInfo.department.name})
-							</span>
-						)}
+						{(myInfo?.department?.name || myInfo?.dept_path) && (() => {
+							const fullPath = getDepartmentDisplayPath(myInfo?.department, myInfo?.dept_path);
+							return (
+								<span
+									title={fullPath}
+									style={{ fontWeight: 400, color: 'var(--text-secondary)', fontSize: '0.85rem', marginLeft: '0.5rem' }}
+								>
+									({getShortDepartmentPath(fullPath, 2)})
+								</span>
+							);
+						})()}
 					</h3>
 				</div>
 

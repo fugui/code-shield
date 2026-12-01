@@ -2,6 +2,7 @@ package handlers
 
 import (
 	commonAudit "code-common/backend/audit"
+	depttree "code-common/backend/depttree"
 	"code-shield/models"
 	"code-shield/services"
 	"encoding/json"
@@ -16,6 +17,23 @@ import (
 	"gorm.io/gorm"
 )
 
+func applyRepoDepartmentSubtreeFilter(query *gorm.DB, deptParam string) *gorm.DB {
+	trimmed := strings.TrimSpace(deptParam)
+	if trimmed == "" {
+		return query
+	}
+	if trimmed == "0" || strings.EqualFold(trimmed, "unassigned") {
+		return query.Where("repositories.department_id IS NULL")
+	}
+	if parsedID, err := strconv.ParseUint(trimmed, 10, 64); err == nil && parsedID > 0 {
+		if subtreeIDs, err := depttree.ResolveSubtreeIDs(models.DB, uint(parsedID)); err == nil && len(subtreeIDs) > 0 {
+			return query.Where("repositories.department_id IN ?", subtreeIDs)
+		}
+		return query.Where("repositories.department_id = ?", parsedID)
+	}
+	return query
+}
+
 // GetTasks returns a paginated list of task reports (replaces GetReviews)
 func GetTasks(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -25,7 +43,10 @@ func GetTasks(c *gin.Context) {
 	if taskTypeID == "" {
 		taskTypeID = c.Query("task_type")
 	}
-	teamID := c.Query("team_id")
+	teamID := strings.TrimSpace(c.Query("department_id"))
+	if teamID == "" {
+		teamID = strings.TrimSpace(c.Query("team_id"))
+	}
 	productID := strings.TrimSpace(c.Query("product_id"))
 	subsystemID := strings.TrimSpace(c.Query("subsystem_id"))
 	serviceGroup := c.Query("service_group")
@@ -49,9 +70,7 @@ func GetTasks(c *gin.Context) {
 	if taskTypeID != "" {
 		query = query.Where("task_reports.task_type_id = ?", taskTypeID)
 	}
-	if teamID != "" {
-		query = query.Where("repositories.department_id = ?", teamID)
-	}
+	query = applyRepoDepartmentSubtreeFilter(query, teamID)
 	query = applyRepoArchFilter(models.DB, query, "repositories.", productID, subsystemID, serviceGroup, false)
 	if owner != "" {
 		query = query.Joins("LEFT JOIN users ON repositories.owner_id = users.id").
@@ -238,7 +257,10 @@ func TriggerManualNotification(c *gin.Context) {
 func GetTaskOverview(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "15"))
-	teamID := c.Query("team_id")
+	teamID := strings.TrimSpace(c.Query("department_id"))
+	if teamID == "" {
+		teamID = strings.TrimSpace(c.Query("team_id"))
+	}
 	productID := strings.TrimSpace(c.Query("product_id"))
 	subsystemID := strings.TrimSpace(c.Query("subsystem_id"))
 	serviceGroup := c.Query("service_group")
@@ -255,9 +277,7 @@ func GetTaskOverview(c *gin.Context) {
 
 	query := models.DB.Model(&models.Repository{})
 
-	if teamID != "" {
-		query = query.Where("repositories.department_id = ?", teamID)
-	}
+	query = applyRepoDepartmentSubtreeFilter(query, teamID)
 	query = applyRepoArchFilter(models.DB, query, "repositories.", productID, subsystemID, serviceGroup, false)
 	if owner != "" {
 		query = query.Joins("LEFT JOIN users ON repositories.owner_id = users.id").

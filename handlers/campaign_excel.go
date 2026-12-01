@@ -188,14 +188,18 @@ func ExportDynamicCampaignDepartments(c *gin.Context) {
 		return
 	}
 
-	deptReposMap := make(map[string][]DynamicCampaignRepoSummary)
+	deptReposMap := make(map[uint][]DynamicCampaignRepoSummary)
 	for _, r := range repoSummaries {
-		deptReposMap[r.Department] = append(deptReposMap[r.Department], r)
+		var deptKey uint
+		if r.DepartmentID != nil {
+			deptKey = *r.DepartmentID
+		}
+		deptReposMap[deptKey] = append(deptReposMap[deptKey], r)
 	}
 
 	// 对各部门下属代码仓排序
-	for deptName := range deptReposMap {
-		list := deptReposMap[deptName]
+	for deptKey := range deptReposMap {
+		list := deptReposMap[deptKey]
 		sort.Slice(list, func(i, j int) bool {
 			if isEntityMode {
 				return list[i].PassRate > list[j].PassRate
@@ -205,7 +209,7 @@ func ExportDynamicCampaignDepartments(c *gin.Context) {
 			}
 			return list[i].FixRate < list[j].FixRate
 		})
-		deptReposMap[deptName] = list
+		deptReposMap[deptKey] = list
 	}
 
 	f := excelize.NewFile()
@@ -324,14 +328,14 @@ func ExportDynamicCampaignDepartments(c *gin.Context) {
 		deptRow := curRow
 		_ = f.SetRowHeight(sheet1, deptRow, 24)
 
-		subRepos := deptReposMap[d.Department]
-
-		deptBlocking := 0
-		deptCritical := 0
-		for _, sr := range subRepos {
-			deptBlocking += sr.Blocking
-			deptCritical += sr.Critical
+		subRepos := deptReposMap[d.DepartmentID]
+		deptDisplayName := d.DeptPath
+		if deptDisplayName == "" {
+			deptDisplayName = d.Department
 		}
+
+		deptBlocking := d.Blocking
+		deptCritical := d.Critical
 
 		rateVal := d.FixRate
 		if isEntityMode {
@@ -339,7 +343,7 @@ func ExportDynamicCampaignDepartments(c *gin.Context) {
 		}
 
 		_ = f.SetCellValue(sheet1, fmt.Sprintf("A%d", deptRow), deptIdx+1)
-		_ = f.SetCellValue(sheet1, fmt.Sprintf("B%d", deptRow), d.Department)
+		_ = f.SetCellValue(sheet1, fmt.Sprintf("B%d", deptRow), deptDisplayName)
 		_ = f.SetCellValue(sheet1, fmt.Sprintf("C%d", deptRow), fmt.Sprintf("%d/%d 仓", d.ScannedRepos, d.TotalRepos))
 		if isEntityMode {
 			_ = f.SetCellValue(sheet1, fmt.Sprintf("D%d", deptRow), d.TotalIssues)

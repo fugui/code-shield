@@ -1,22 +1,14 @@
 package handlers
 
 import (
-	"bytes"
+	depttree "code-common/backend/depttree"
 	"code-shield/models"
 	"encoding/csv"
-	"fmt"
-	"io"
-	"log"
 	"net/http"
-	"net/mail"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/crypto/bcrypt"
-	"golang.org/x/text/encoding/simplifiedchinese"
-	"golang.org/x/text/transform"
 	"gorm.io/gorm"
 )
 
@@ -38,14 +30,21 @@ func GetUsers(c *gin.Context) {
 	query := models.DB.Model(&models.User{})
 
 	if search != "" {
+		likeVal := "%" + search + "%"
 		query = query.Joins("LEFT JOIN departments ON users.department_id = departments.id").
-			Where("users.name LIKE ? OR users.email LIKE ? OR users.employee_id LIKE ? OR departments.name LIKE ?", "%"+search+"%", "%"+search+"%", "%"+search+"%", "%"+search+"%")
+			Where("users.name LIKE ? OR users.email LIKE ? OR users.employee_id LIKE ? OR departments.name LIKE ? OR departments.dept_path LIKE ?", likeVal, likeVal, likeVal, likeVal, likeVal)
 	}
 
-	deptIDStr := c.Query("department_id")
+	deptIDStr := strings.TrimSpace(c.Query("department_id"))
 	if deptIDStr != "" {
-		if deptID, err := strconv.Atoi(deptIDStr); err == nil && deptID > 0 {
-			query = query.Where("users.department_id = ?", deptID)
+		if deptIDStr == "0" || strings.EqualFold(deptIDStr, "unassigned") {
+			query = query.Where("users.department_id IS NULL")
+		} else if deptID, err := strconv.Atoi(deptIDStr); err == nil && deptID > 0 {
+			if subtreeIDs, err := depttree.ResolveSubtreeIDs(models.DB, uint(deptID)); err == nil && len(subtreeIDs) > 0 {
+				query = query.Where("users.department_id IN ?", subtreeIDs)
+			} else {
+				query = query.Where("users.department_id = ?", deptID)
+			}
 		}
 	}
 
@@ -85,192 +84,6 @@ func GetUsers(c *gin.Context) {
 	})
 }
 
-func CreateUser(c *gin.Context) {
-	var req struct {
-		Email        string `json:"email" binding:"required"`
-		Name         string `json:"name" binding:"required"`
-		Password     string `json:"password" binding:"required"`
-		EmployeeID   string `json:"employee_id"`
-		UniqueID     string `json:"unique_id"`
-		EmployeeType string `json:"employee_type"`
-		DepartmentID *uint  `json:"department_id"`
-	}
-
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	if req.DepartmentID == nil || *req.DepartmentID == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "用户必须选择归属部门"})
-		return
-	}
-
-	if _, err := mail.ParseAddress(req.Email); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Login email must be a valid email address"})
-		return
-	}
-
-	hashed, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
-		return
-	}
-
-	var uniqueID *string
-	if req.UniqueID != "" {
-		uniqueID = &req.UniqueID
-	}
-
-	user := models.User{
-		Email:        req.Email,
-		Name:         req.Name,
-		Password:     string(hashed),
-		EmployeeID:   req.EmployeeID,
-		UniqueID:     uniqueID,
-		EmployeeType: req.EmployeeType,
-		DepartmentID: req.DepartmentID,
-		RegMethod:    "local",
-		IsActive:     true,
-	}
-
-	if err := models.DB.Create(&user).Error; err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "Email already exists"})
-		return
-	}
-
-	// Load department relation
-	models.DB.Preload("Department").First(&user, user.ID)
-
-	// Mask password before returning
-	user.Password = ""
-
-	c.JSON(http.StatusCreated, user)
-}
-
-func UpdateUser(c *gin.Context) {
-	id := c.Param("id")
-
-	var req struct {
-		Email        string `json:"email"`
-		Name         string `json:"name"`
-		Password     string `json:"password"`
-		EmployeeID   string `json:"employee_id"`
-		UniqueID     string `json:"unique_id"`
-		EmployeeType string `json:"employee_type"`
-		DepartmentID *uint  `json:"department_id"`
-	}
-
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	if req.DepartmentID != nil && *req.DepartmentID == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "用户必须选择归属部门"})
-		return
-	}
-
-	var user models.User
-	if err := models.DB.First(&user, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
-		return
-	}
-
-	if req.Email != "" {
-		if _, err := mail.ParseAddress(req.Email); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Login email must be a valid email address"})
-			return
-		}
-		user.Email = req.Email
-	}
-	if req.Name != "" {
-		user.Name = req.Name
-	}
-	if req.Password != "" {
-		hashed, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
-			return
-		}
-		user.Password = string(hashed)
-	}
-	if req.EmployeeID != "" {
-		user.EmployeeID = req.EmployeeID
-	}
-	if req.UniqueID != "" {
-		user.UniqueID = &req.UniqueID
-	} else {
-		user.UniqueID = nil
-	}
-	if req.EmployeeType != "" {
-		user.EmployeeType = req.EmployeeType
-	}
-	if req.DepartmentID != nil {
-		user.DepartmentID = req.DepartmentID
-	}
-
-	if err := models.DB.Save(&user).Error; err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint failed: users.email") || strings.Contains(err.Error(), "users.email") {
-			c.JSON(http.StatusConflict, gin.H{"error": "Email already exists"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update user: " + err.Error()})
-		return
-	}
-
-	// Reload relations
-	models.DB.Preload("Department").First(&user, user.ID)
-
-	// Mask password before returning
-	user.Password = ""
-	c.JSON(http.StatusOK, user)
-}
-
-func UpdateUserStatus(c *gin.Context) {
-	id := c.Param("id")
-
-	var req struct {
-		IsActive bool `json:"is_active"`
-	}
-
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	var user models.User
-	if err := models.DB.First(&user, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
-		return
-	}
-
-	user.IsActive = req.IsActive
-	if err := models.DB.Save(&user).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update user status"})
-		return
-	}
-
-	c.JSON(http.StatusOK, user)
-}
-
-func DeleteUser(c *gin.Context) {
-	id := c.Param("id")
-
-	var user models.User
-	if err := models.DB.First(&user, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
-		return
-	}
-
-	if err := models.DB.Delete(&user).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete user"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "User deleted successfully"})
-}
-
 // ExportUsers exports all users as CSV
 func ExportUsers(c *gin.Context) {
 	var users []models.User
@@ -288,7 +101,10 @@ func ExportUsers(c *gin.Context) {
 	for _, u := range users {
 		deptName := ""
 		if u.Department != nil {
-			deptName = u.Department.Name
+			deptName = u.Department.DeptPath
+			if deptName == "" {
+				deptName = u.Department.Name
+			}
 		}
 		status := "禁用"
 		if u.IsActive {
@@ -309,139 +125,4 @@ func ExportUsers(c *gin.Context) {
 			u.CreatedAt.Format("2006-01-02 15:04:05"),
 		})
 	}
-}
-
-// ImportUsers imports personnel from CSV
-func ImportUsers(c *gin.Context) {
-	file, err := c.FormFile("file")
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "No file uploaded"})
-		return
-	}
-
-	src, err := file.Open()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to open file"})
-		return
-	}
-	defer src.Close()
-
-	b, err := io.ReadAll(src)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read file"})
-		return
-	}
-
-	var reader *csv.Reader
-	if utf8.Valid(b) {
-		reader = csv.NewReader(bytes.NewReader(b))
-	} else {
-		decodedReader := transform.NewReader(bytes.NewReader(b), simplifiedchinese.GB18030.NewDecoder())
-		reader = csv.NewReader(decodedReader)
-	}
-	reader.FieldsPerRecord = -1
-
-	header, err := reader.Read()
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to read CSV header"})
-		return
-	}
-
-	headerMap := make(map[string]int)
-	for i, col := range header {
-		cleanCol := strings.ReplaceAll(strings.TrimRight(strings.TrimLeft(col, "\xef\xbb\xbf\"' \t\r\n"), "\"' \t\r\n"), " ", "")
-		headerMap[cleanCol] = i
-	}
-
-	requiredHeaders := []string{"姓名", "邮箱"}
-	for _, req := range requiredHeaders {
-		if _, ok := headerMap[req]; !ok {
-			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Missing column: %s", req)})
-			return
-		}
-	}
-
-	records, err := reader.ReadAll()
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to read records"})
-		return
-	}
-
-	placeholderPassword, _ := bcrypt.GenerateFromPassword([]byte("imported-account-no-local-password"), bcrypt.DefaultCost)
-
-	successCount := 0
-	for lineNum, record := range records {
-		if len(record) == 0 {
-			continue
-		}
-
-		getField := func(key string) string {
-			idx, ok := headerMap[key]
-			if ok && idx < len(record) {
-				return strings.TrimSpace(record[idx])
-			}
-			return ""
-		}
-
-		name := getField("姓名")
-		idStr := getField("工号")
-		if idStr == "" {
-			idStr = getField("ID")
-		}
-		email := getField("邮箱")
-		deptName := getField("部门")
-
-		if name == "" || email == "" {
-			continue
-		}
-
-		// Find or create department
-		var deptID *uint
-		if deptName != "" {
-			var dept models.Department
-			if err := models.DB.Where("name = ?", deptName).First(&dept).Error; err != nil {
-				dept = models.Department{
-					Name: deptName,
-				}
-				if err := models.DB.Create(&dept).Error; err == nil {
-					deptID = &dept.ID
-				} else {
-					log.Printf("Line %d: Failed to create department %s: %v", lineNum+2, deptName, err)
-				}
-			} else {
-				deptID = &dept.ID
-			}
-		}
-
-		var user models.User
-		if err := models.DB.Where("email = ?", email).First(&user).Error; err != nil {
-			user = models.User{
-				EmployeeID:   idStr,
-				Name:         name,
-				Email:        email,
-				Password:     string(placeholderPassword),
-				RegMethod:    "imported",
-				IsActive:     false,
-				DepartmentID: deptID,
-			}
-			if err := models.DB.Create(&user).Error; err != nil {
-				log.Printf("Line %d: Failed to create user: %v", lineNum+2, err)
-			} else {
-				successCount++
-			}
-		} else {
-			user.Name = name
-			if idStr != "" {
-				user.EmployeeID = idStr
-			}
-			if deptID != nil {
-				user.DepartmentID = deptID
-			}
-			if err := models.DB.Save(&user).Error; err == nil {
-				successCount++
-			}
-		}
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": fmt.Sprintf("Successfully imported/updated %d users", successCount)})
 }

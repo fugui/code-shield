@@ -12,84 +12,102 @@ import (
 	"strings"
 	"time"
 
+	depttree "code-common/backend/depttree"
+	commonModels "code-common/backend/models"
 	"code-shield/models"
+	"gorm.io/gorm"
 )
 
-// NotifyTaskResult 针对已完成的任务向责任人、部门主管及抄送人发送邮件或 Webhook 通告
-func NotifyTaskResult(repo models.Repository, taskType models.TaskType, result TaskResult, specificRecipientEmail string, reportID uint, reportPath string) {
-	if models.DB != nil {
-		models.DB.Preload("Owner").Preload("Department.Leader").First(&repo, repo.ID)
+func resolveNotifyRecipients(db *gorm.DB, repo models.Repository, taskType models.TaskType, specificRecipientEmail string) ([]string, []string) {
+	if db != nil {
+		db.Preload("Owner").Preload("Department.Leader").First(&repo, repo.ID)
 	}
 
 	toEmails := []string{}
 	ccEmails := []string{}
 
 	if specificRecipientEmail != "" {
-		toEmails = []string{specificRecipientEmail}
-	} else {
-		if repo.Owner.Email != "" {
-			toEmails = append(toEmails, repo.Owner.Email)
-		}
+		return []string{specificRecipientEmail}, ccEmails
+	}
 
-		if repo.Department != nil && repo.Department.Leader != nil && repo.Department.Leader.Email != "" && repo.Department.Leader.Email != repo.Owner.Email {
-			ccEmails = append(ccEmails, repo.Department.Leader.Email)
-		}
+	if repo.Owner.Email != "" {
+		toEmails = append(toEmails, repo.Owner.Email)
+	}
 
-		var relatedIDs []string
-		if len(repo.RelatedMembers) > 0 {
-			_ = json.Unmarshal(repo.RelatedMembers, &relatedIDs)
-		}
+	var leader *commonModels.User
+	if repo.DepartmentID != nil && db != nil {
+		leader, _ = depttree.ResolveNearestLeader(db, repo.DepartmentID, 16)
+	} else if repo.Department != nil {
+		leader = repo.Department.Leader
+	}
+	if leader != nil && leader.Email != "" && leader.Email != repo.Owner.Email {
+		ccEmails = append(ccEmails, leader.Email)
+	}
 
-		if len(relatedIDs) > 0 && models.DB != nil {
-			var numericIDs []uint
-			for _, idStr := range relatedIDs {
-				if num, err := strconv.ParseUint(strings.TrimSpace(idStr), 10, 64); err == nil && num > 0 {
-					numericIDs = append(numericIDs, uint(num))
-				}
+	var relatedIDs []string
+	if len(repo.RelatedMembers) > 0 {
+		_ = json.Unmarshal(repo.RelatedMembers, &relatedIDs)
+	}
+
+	if len(relatedIDs) > 0 && db != nil {
+		var numericIDs []uint
+		for _, idStr := range relatedIDs {
+			if num, err := strconv.ParseUint(strings.TrimSpace(idStr), 10, 64); err == nil && num > 0 {
+				numericIDs = append(numericIDs, uint(num))
 			}
+		}
 
-			var users []models.User
-			if len(numericIDs) > 0 {
-				models.DB.Where("id IN ? OR employee_id IN ? OR email IN ?", numericIDs, relatedIDs, relatedIDs).Find(&users)
-			} else {
-				models.DB.Where("employee_id IN ? OR email IN ?", relatedIDs, relatedIDs).Find(&users)
-			}
-			for _, u := range users {
-				if u.Email != "" && u.Email != repo.Owner.Email {
-					duplicate := false
-					for _, cc := range ccEmails {
-						if cc == u.Email {
-							duplicate = true
-							break
-						}
+		var users []models.User
+		if len(numericIDs) > 0 {
+			db.Where("id IN ? OR employee_id IN ? OR email IN ?", numericIDs, relatedIDs, relatedIDs).Find(&users)
+		} else {
+			db.Where("employee_id IN ? OR email IN ?", relatedIDs, relatedIDs).Find(&users)
+		}
+		for _, u := range users {
+			if u.Email != "" && u.Email != repo.Owner.Email {
+				duplicate := false
+				for _, cc := range ccEmails {
+					if cc == u.Email {
+						duplicate = true
+						break
 					}
-					if !duplicate {
-						ccEmails = append(ccEmails, u.Email)
-					}
 				}
-			}
-		}
-
-		var taskTypeCcEmails []string
-		if len(taskType.NotifyCc) > 0 {
-			_ = json.Unmarshal(taskType.NotifyCc, &taskTypeCcEmails)
-		}
-		for _, email := range taskTypeCcEmails {
-			if email == "" {
-				continue
-			}
-			duplicate := false
-			for _, existing := range append(toEmails, ccEmails...) {
-				if existing == email {
-					duplicate = true
-					break
+				if !duplicate {
+					ccEmails = append(ccEmails, u.Email)
 				}
-			}
-			if !duplicate {
-				ccEmails = append(ccEmails, email)
 			}
 		}
 	}
+
+	var taskTypeCcEmails []string
+	if len(taskType.NotifyCc) > 0 {
+		_ = json.Unmarshal(taskType.NotifyCc, &taskTypeCcEmails)
+	}
+	for _, email := range taskTypeCcEmails {
+		if email == "" {
+			continue
+		}
+		duplicate := false
+		for _, existing := range append(toEmails, ccEmails...) {
+			if existing == email {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			ccEmails = append(ccEmails, email)
+		}
+	}
+
+	return toEmails, ccEmails
+}
+
+// NotifyTaskResult 针对已完成的任务向责任人、部门主管及抄送人发送邮件或 Webhook 通告
+func NotifyTaskResult(repo models.Repository, taskType models.TaskType, result TaskResult, specificRecipientEmail string, reportID uint, reportPath string) {
+	if models.DB != nil {
+		models.DB.Preload("Owner").Preload("Department.Leader").First(&repo, repo.ID)
+	}
+	toEmails, ccEmails := resolveNotifyRecipients(models.DB, repo, taskType, specificRecipientEmail)
 
 	subject := fmt.Sprintf("【%s】%s %s报告（风险评分: %d）",
 		taskType.DisplayName, repo.Name, taskType.DisplayName, result.Score)

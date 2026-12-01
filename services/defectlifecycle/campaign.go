@@ -90,7 +90,9 @@ type CampaignRepoSummary struct {
 	RepoID         uint      `json:"repo_id"`
 	RepoName       string    `json:"repo_name"`
 	RepoURL        string    `json:"repo_url"`
+	DepartmentID   *uint     `json:"department_id"`
 	Department     string    `json:"department"`
+	DeptPath       string    `json:"dept_path"`
 	OwnerName      string    `json:"owner_name"`
 	TotalIssues    int       `json:"total_issues"`
 	TotalDefects   int       `json:"total_defects"`
@@ -401,13 +403,19 @@ func ListLedgerRepoSummaries(db *gorm.DB, taskTypeID uint) ([]CampaignRepoSummar
 		if ownerName == "" {
 			ownerName = "已离职/未知"
 		}
-		deptName := ""
-		if repo.Department != nil {
+		deptName := "未分配部门"
+		deptPath := "未分配部门"
+		if repo.Department != nil && repo.Department.Name != "" {
 			deptName = repo.Department.Name
+			deptPath = repo.Department.DeptPath
+			if deptPath == "" {
+				deptPath = deptName
+			}
 		}
 		summaries = append(summaries, CampaignRepoSummary{
 			RepoID: repo.ID, RepoName: repo.Name, RepoURL: repo.URL,
-			Department: deptName, OwnerName: ownerName,
+			DepartmentID: repo.DepartmentID, Department: deptName, DeptPath: deptPath,
+			OwnerName:   ownerName,
 			TotalIssues: counts.Open, TotalDefects: total,
 			PassRate: 0, Blocking: counts.Blocking, Critical: counts.Critical,
 			Major: counts.Major, Suggestion: counts.Suggestion,

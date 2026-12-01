@@ -3,6 +3,7 @@ package handlers
 import (
 	commonAudit "code-common/backend/audit"
 	commonAuth "code-common/backend/auth"
+	depttree "code-common/backend/depttree"
 	commonModels "code-common/backend/models"
 	"code-shield/models"
 	"code-shield/services/defectlifecycle"
@@ -100,7 +101,9 @@ type DynamicCampaignRepoSummary struct {
 	RepoID         uint      `json:"repo_id"`
 	RepoName       string    `json:"repo_name"`
 	RepoURL        string    `json:"repo_url"`
+	DepartmentID   *uint     `json:"department_id"`
 	Department     string    `json:"department"`
+	DeptPath       string    `json:"dept_path"`
 	OwnerName      string    `json:"owner_name"`
 	TotalIssues    int       `json:"total_issues"`   // 实体模式下为用例总数，缺陷模式下为未关闭跟踪缺陷数 (open_issues)
 	TotalDefects   int       `json:"total_defects"`  // 累计发现缺陷总数 (open + resolved)
@@ -136,8 +139,9 @@ func GetDynamicCampaignRepos(c *gin.Context) {
 	sortOrder := c.DefaultQuery("sort_order", "desc")
 	keyword := c.Query("keyword")
 	department := c.Query("department")
+	deptIDParam := c.Query("department_id")
 
-	summaries, err := FetchCampaignRepoSummaries(tt, keyword, department)
+	summaries, err := FetchCampaignRepoSummariesByFilter(tt, keyword, department, deptIDParam)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch repository summaries: " + err.Error()})
 		return
@@ -184,9 +188,48 @@ func GetDynamicCampaignRepos(c *gin.Context) {
 	c.JSON(http.StatusOK, summaries)
 }
 
-// FetchCampaignRepoSummaries 获取指定专项下的所有代码仓指标聚合列表
+// FetchCampaignRepoSummaries 获取指定专项下的所有代码仓指标聚合列表（按部门名称过滤）
 func FetchCampaignRepoSummaries(tt *models.TaskType, keyword, department string) ([]DynamicCampaignRepoSummary, error) {
+	return FetchCampaignRepoSummariesByFilter(tt, keyword, department, "")
+}
+
+// FetchCampaignRepoSummariesByFilter 获取指定专项下的所有代码仓指标聚合列表（支持 department_id 子树与未分配过滤）
+func FetchCampaignRepoSummariesByFilter(tt *models.TaskType, keyword, department, deptIDParam string) ([]DynamicCampaignRepoSummary, error) {
 	isEntityMode := tt.GovernanceMode == models.GovernanceModeEntityAssessment
+
+	filterUnassigned := false
+	var allowedDeptIDs map[uint]bool
+	deptIDTrimmed := strings.TrimSpace(deptIDParam)
+	if deptIDTrimmed != "" {
+		if deptIDTrimmed == "0" || strings.EqualFold(deptIDTrimmed, "unassigned") {
+			filterUnassigned = true
+		} else if parsedID, err := strconv.ParseUint(deptIDTrimmed, 10, 64); err == nil && parsedID > 0 {
+			subtreeIDs, err := depttree.ResolveSubtreeIDs(models.DB, uint(parsedID))
+			if err != nil {
+				return nil, err
+			}
+			allowedDeptIDs = make(map[uint]bool, len(subtreeIDs)+1)
+			for _, id := range subtreeIDs {
+				allowedDeptIDs[id] = true
+			}
+			if len(allowedDeptIDs) == 0 {
+				allowedDeptIDs[uint(parsedID)] = true
+			}
+		}
+	}
+
+	matchDeptFilter := func(deptID *uint, deptName, deptPath string) bool {
+		if filterUnassigned {
+			return deptID == nil || *deptID == 0
+		}
+		if allowedDeptIDs != nil {
+			return deptID != nil && allowedDeptIDs[*deptID]
+		}
+		if department != "" {
+			return deptName == department || deptPath == department
+		}
+		return true
+	}
 
 	if !isEntityMode {
 		ledgerSummaries, err := defectlifecycle.ListLedgerRepoSummaries(models.DB, tt.ID)
@@ -195,7 +238,7 @@ func FetchCampaignRepoSummaries(tt *models.TaskType, keyword, department string)
 		}
 		summaries := make([]DynamicCampaignRepoSummary, 0, len(ledgerSummaries))
 		for _, item := range ledgerSummaries {
-			if department != "" && item.Department != department {
+			if !matchDeptFilter(item.DepartmentID, item.Department, item.DeptPath) {
 				continue
 			}
 			if keyword != "" && !strings.Contains(strings.ToLower(item.RepoName), strings.ToLower(keyword)) {
@@ -203,7 +246,8 @@ func FetchCampaignRepoSummaries(tt *models.TaskType, keyword, department string)
 			}
 			summaries = append(summaries, DynamicCampaignRepoSummary{
 				RepoID: item.RepoID, RepoName: item.RepoName, RepoURL: item.RepoURL,
-				Department: item.Department, OwnerName: item.OwnerName,
+				DepartmentID: item.DepartmentID, Department: item.Department, DeptPath: item.DeptPath,
+				OwnerName:   item.OwnerName,
 				TotalIssues: item.TotalIssues, TotalDefects: item.TotalDefects,
 				TotalEntities: item.TotalEntities, PassCount: item.PassCount,
 				PassRate: item.PassRate, Blocking: item.Blocking,
@@ -285,11 +329,16 @@ func FetchCampaignRepoSummaries(tt *models.TaskType, keyword, department string)
 	// 6. Aggregate metrics
 	var summaries []DynamicCampaignRepoSummary
 	for _, repo := range repos {
-		repoDept := ""
+		repoDept := "未分配部门"
+		repoDeptPath := "未分配部门"
 		if repo.Department != nil && repo.Department.Name != "" {
 			repoDept = repo.Department.Name
+			repoDeptPath = repo.Department.DeptPath
+			if repoDeptPath == "" {
+				repoDeptPath = repoDept
+			}
 		}
-		if department != "" && repoDept != department {
+		if !matchDeptFilter(repo.DepartmentID, repoDept, repoDeptPath) {
 			continue
 		}
 
@@ -342,7 +391,9 @@ func FetchCampaignRepoSummaries(tt *models.TaskType, keyword, department string)
 			RepoID:         repo.ID,
 			RepoName:       repo.Name,
 			RepoURL:        repo.URL,
+			DepartmentID:   repo.DepartmentID,
 			Department:     repoDept,
+			DeptPath:       repoDeptPath,
 			OwnerName:      ownerName,
 			TotalIssues:    displayTotalIssues,
 			TotalDefects:   totalDefects,
@@ -918,6 +969,11 @@ func convertLedgerDefectsToExcelItems(items []defectlifecycle.CampaignFinding) [
 
 // DynamicCampaignDeptSummary 部门维度专项汇总结构
 type DynamicCampaignDeptSummary struct {
+	DepartmentID   uint    `json:"department_id"`
+	ParentID       *uint   `json:"parent_id"`
+	Level          int     `json:"level"`
+	DeptPath       string  `json:"dept_path"`
+	HasChildren    bool    `json:"has_children"`
 	Department     string  `json:"department"`
 	ScannedRepos   int     `json:"scanned_repos"`
 	TotalRepos     int     `json:"total_repos"`
@@ -992,7 +1048,7 @@ func GetDynamicCampaignDepartments(c *gin.Context) {
 	c.JSON(http.StatusOK, summaries)
 }
 
-// FetchCampaignDeptSummaries 获取指定专项下的所有部门指标汇总列表
+// FetchCampaignDeptSummaries 获取指定专项下的所有部门指标汇总列表（按部门树 ID 聚合与向上滚动汇总）
 func FetchCampaignDeptSummaries(tt *models.TaskType) ([]DynamicCampaignDeptSummary, error) {
 	repoSummaries, err := FetchCampaignRepoSummaries(tt, "", "")
 	if err != nil {
@@ -1004,61 +1060,246 @@ func FetchCampaignDeptSummaries(tt *models.TaskType) ([]DynamicCampaignDeptSumma
 		return nil, err
 	}
 
-	metricsMap := make(map[string]*DynamicCampaignDeptSummary)
-	for _, repo := range repoSummaries {
-		department := repo.Department
-		if department == "" {
-			continue
+	return AggregateCampaignDeptTree(depts, repoSummaries), nil
+}
+
+type campaignDeptMetricAcc struct {
+	scannedRepos   int
+	totalRepos     int
+	totalIssues    int
+	openIssues     int
+	resolvedIssues int
+	passCount      int
+	blocking       int
+	critical       int
+}
+
+// AggregateCampaignDeptTree 按 department_id 树向上累加汇总部门指标，未分配仓库归入 department_id=0 分组。
+func AggregateCampaignDeptTree(depts []models.Department, repoSummaries []DynamicCampaignRepoSummary) []DynamicCampaignDeptSummary {
+	deptMap := make(map[uint]models.Department, len(depts))
+	for _, d := range depts {
+		deptMap[d.ID] = d
+	}
+
+	childrenMap := make(map[uint][]uint)
+	for _, d := range depts {
+		if d.ParentID != nil && *d.ParentID > 0 && *d.ParentID != d.ID {
+			if _, ok := deptMap[*d.ParentID]; ok {
+				childrenMap[*d.ParentID] = append(childrenMap[*d.ParentID], d.ID)
+			}
 		}
-		metric := metricsMap[department]
-		if metric == nil {
-			metric = &DynamicCampaignDeptSummary{Department: department}
-			metricsMap[department] = metric
-		}
-		metric.TotalRepos++
+	}
+
+	directMap := make(map[uint]*campaignDeptMetricAcc)
+	unassigned := &campaignDeptMetricAcc{}
+
+	accumulate := func(acc *campaignDeptMetricAcc, repo DynamicCampaignRepoSummary) {
+		acc.totalRepos++
 		if !repo.LastScanTime.IsZero() {
-			metric.ScannedRepos++
+			acc.scannedRepos++
 		}
-		metric.TotalIssues += repo.OpenIssues + repo.ResolvedIssues
-		metric.OpenIssues += repo.OpenIssues
-		metric.ResolvedIssues += repo.ResolvedIssues
-		metric.PassCount += repo.PassCount
-		metric.Blocking += repo.Blocking
-		metric.Critical += repo.Critical
+		acc.totalIssues += repo.OpenIssues + repo.ResolvedIssues
+		acc.openIssues += repo.OpenIssues
+		acc.resolvedIssues += repo.ResolvedIssues
+		acc.passCount += repo.PassCount
+		acc.blocking += repo.Blocking
+		acc.critical += repo.Critical
+	}
+
+	for _, repo := range repoSummaries {
+		if repo.DepartmentID != nil && *repo.DepartmentID > 0 {
+			if _, ok := deptMap[*repo.DepartmentID]; ok {
+				acc := directMap[*repo.DepartmentID]
+				if acc == nil {
+					acc = &campaignDeptMetricAcc{}
+					directMap[*repo.DepartmentID] = acc
+				}
+				accumulate(acc, repo)
+				continue
+			}
+		}
+		accumulate(unassigned, repo)
+	}
+
+	memo := make(map[uint]*campaignDeptMetricAcc, len(depts))
+	visiting := make(map[uint]bool, len(depts))
+	var compute func(id uint) *campaignDeptMetricAcc
+	compute = func(id uint) *campaignDeptMetricAcc {
+		if m, ok := memo[id]; ok {
+			return m
+		}
+		acc := &campaignDeptMetricAcc{}
+		if direct := directMap[id]; direct != nil {
+			*acc = *direct
+		}
+		if visiting[id] {
+			return acc
+		}
+		visiting[id] = true
+		for _, childID := range childrenMap[id] {
+			childAcc := compute(childID)
+			acc.scannedRepos += childAcc.scannedRepos
+			acc.totalRepos += childAcc.totalRepos
+			acc.totalIssues += childAcc.totalIssues
+			acc.openIssues += childAcc.openIssues
+			acc.resolvedIssues += childAcc.resolvedIssues
+			acc.passCount += childAcc.passCount
+			acc.blocking += childAcc.blocking
+			acc.critical += childAcc.critical
+		}
+		visiting[id] = false
+		memo[id] = acc
+		return acc
+	}
+
+	calcRates := func(acc *campaignDeptMetricAcc) (fixRate, passRate float64) {
+		fixRate = 100.0
+		passRate = 100.0
+		if acc.totalIssues > 0 {
+			fixRate = (float64(acc.resolvedIssues) / float64(acc.totalIssues)) * 100.0
+			passRate = (float64(acc.passCount) / float64(acc.totalIssues)) * 100.0
+		}
+		return fixRate, passRate
 	}
 
 	var summaries []DynamicCampaignDeptSummary
 	for _, dept := range depts {
-		metric, ok := metricsMap[dept.Name]
-		if !ok || metric.TotalRepos == 0 {
+		acc := compute(dept.ID)
+		if acc.totalRepos == 0 {
 			continue
 		}
 
-		fixRate := 100.0
-		if metric.TotalIssues > 0 {
-			fixRate = (float64(metric.ResolvedIssues) / float64(metric.TotalIssues)) * 100.0
+		hasChildren := false
+		for _, childID := range childrenMap[dept.ID] {
+			if compute(childID).totalRepos > 0 {
+				hasChildren = true
+				break
+			}
 		}
 
-		passRate := 100.0
-		if metric.TotalIssues > 0 {
-			passRate = (float64(metric.PassCount) / float64(metric.TotalIssues)) * 100.0
+		var parentID *uint
+		if dept.ParentID != nil && *dept.ParentID > 0 && *dept.ParentID != dept.ID {
+			if _, ok := deptMap[*dept.ParentID]; ok {
+				pid := *dept.ParentID
+				parentID = &pid
+			}
 		}
 
+		deptPath := dept.DeptPath
+		if deptPath == "" {
+			deptPath = dept.Name
+		}
+
+		fixRate, passRate := calcRates(acc)
 		summaries = append(summaries, DynamicCampaignDeptSummary{
-			Department:     metric.Department,
-			ScannedRepos:   metric.ScannedRepos,
-			TotalRepos:     metric.TotalRepos,
-			TotalIssues:    metric.TotalIssues,
-			OpenIssues:     metric.OpenIssues,
-			ResolvedIssues: metric.ResolvedIssues,
-			PassCount:      metric.PassCount,
+			DepartmentID:   dept.ID,
+			ParentID:       parentID,
+			Level:          dept.Level,
+			DeptPath:       deptPath,
+			HasChildren:    hasChildren,
+			Department:     dept.Name,
+			ScannedRepos:   acc.scannedRepos,
+			TotalRepos:     acc.totalRepos,
+			TotalIssues:    acc.totalIssues,
+			OpenIssues:     acc.openIssues,
+			ResolvedIssues: acc.resolvedIssues,
+			PassCount:      acc.passCount,
 			PassRate:       passRate,
 			FixRate:        fixRate,
-			Blocking:       metric.Blocking,
-			Critical:       metric.Critical,
+			Blocking:       acc.blocking,
+			Critical:       acc.critical,
 		})
 	}
-	return summaries, nil
+
+	if unassigned.totalRepos > 0 {
+		fixRate, passRate := calcRates(unassigned)
+		summaries = append(summaries, DynamicCampaignDeptSummary{
+			DepartmentID:   0,
+			ParentID:       nil,
+			Level:          0,
+			DeptPath:       "未分配部门",
+			HasChildren:    false,
+			Department:     "未分配部门",
+			ScannedRepos:   unassigned.scannedRepos,
+			TotalRepos:     unassigned.totalRepos,
+			TotalIssues:    unassigned.totalIssues,
+			OpenIssues:     unassigned.openIssues,
+			ResolvedIssues: unassigned.resolvedIssues,
+			PassCount:      unassigned.passCount,
+			PassRate:       passRate,
+			FixRate:        fixRate,
+			Blocking:       unassigned.blocking,
+			Critical:       unassigned.critical,
+		})
+	}
+
+	return summaries
+}
+
+func resolveCampaignDeptRepoIDs(deptIDParam, deptName string) ([]uint, bool, error) {
+	deptIDTrimmed := strings.TrimSpace(deptIDParam)
+	if deptIDTrimmed != "" {
+		var repos []models.Repository
+		if deptIDTrimmed == "0" || strings.EqualFold(deptIDTrimmed, "unassigned") {
+			if err := models.DB.Where("department_id IS NULL").Find(&repos).Error; err != nil {
+				return nil, true, err
+			}
+		} else if parsedID, err := strconv.ParseUint(deptIDTrimmed, 10, 64); err == nil && parsedID > 0 {
+			subtreeIDs, err := depttree.ResolveSubtreeIDs(models.DB, uint(parsedID))
+			if err != nil {
+				return nil, true, err
+			}
+			if len(subtreeIDs) == 0 {
+				return nil, true, nil
+			}
+			if err := models.DB.Where("department_id IN ?", subtreeIDs).Find(&repos).Error; err != nil {
+				return nil, true, err
+			}
+		}
+		repoIDs := make([]uint, 0, len(repos))
+		for _, r := range repos {
+			repoIDs = append(repoIDs, r.ID)
+		}
+		return repoIDs, true, nil
+	}
+
+	if deptName != "" {
+		if deptName == "未分配部门" {
+			var repos []models.Repository
+			if err := models.DB.Where("department_id IS NULL").Find(&repos).Error; err != nil {
+				return nil, true, err
+			}
+			repoIDs := make([]uint, 0, len(repos))
+			for _, r := range repos {
+				repoIDs = append(repoIDs, r.ID)
+			}
+			return repoIDs, true, nil
+		}
+		var dept models.Department
+		if err := models.DB.Where("dept_path = ?", deptName).First(&dept).Error; err != nil {
+			if err := models.DB.Where("name = ?", deptName).First(&dept).Error; err != nil {
+				return nil, true, nil
+			}
+		}
+		subtreeIDs, err := depttree.ResolveSubtreeIDs(models.DB, dept.ID)
+		if err != nil {
+			return nil, true, err
+		}
+		if len(subtreeIDs) == 0 {
+			return nil, true, nil
+		}
+		var repos []models.Repository
+		if err := models.DB.Where("department_id IN ?", subtreeIDs).Find(&repos).Error; err != nil {
+			return nil, true, err
+		}
+		repoIDs := make([]uint, 0, len(repos))
+		for _, r := range repos {
+			repoIDs = append(repoIDs, r.ID)
+		}
+		return repoIDs, true, nil
+	}
+
+	return nil, false, nil
 }
 
 // GetDynamicCampaignTrends 通用专项 30 天收敛趋势统计 (高性能优化版)
@@ -1072,9 +1313,10 @@ func GetDynamicCampaignTrends(c *gin.Context) {
 	isEntityMode := tt.GovernanceMode == models.GovernanceModeEntityAssessment
 
 	repoIDStr := c.Query("repo_id")
+	deptIDParam := c.Query("department_id")
 	deptName := c.Query("department")
 
-	cacheKey := fmt.Sprintf("%d_%s_%s", tt.ID, repoIDStr, deptName)
+	cacheKey := fmt.Sprintf("%d_%s_%s_%s", tt.ID, repoIDStr, deptIDParam, deptName)
 	trendCacheLock.RLock()
 	if entry, ok := trendCache[cacheKey]; ok && time.Now().Before(entry.expiresAt) {
 		trendCacheLock.RUnlock()
@@ -1089,21 +1331,18 @@ func GetDynamicCampaignTrends(c *gin.Context) {
 			if repoID, err := strconv.Atoi(repoIDStr); err == nil && repoID > 0 {
 				repoIDs = []uint{uint(repoID)}
 			}
-		} else if deptName != "" {
-			var dept models.Department
-			if err := models.DB.Where("name = ?", deptName).First(&dept).Error; err != nil {
-				c.JSON(http.StatusOK, defectlifecycle.EmptyTrend())
+		} else {
+			deptRepoIDs, hasDeptFilter, err := resolveCampaignDeptRepoIDs(deptIDParam, deptName)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
-			var repos []models.Repository
-			if err := models.DB.Where("department_id = ?", dept.ID).Find(&repos).Error; err == nil {
-				for _, repo := range repos {
-					repoIDs = append(repoIDs, repo.ID)
+			if hasDeptFilter {
+				if len(deptRepoIDs) == 0 {
+					c.JSON(http.StatusOK, defectlifecycle.EmptyTrend())
+					return
 				}
-			}
-			if len(repoIDs) == 0 {
-				c.JSON(http.StatusOK, defectlifecycle.EmptyTrend())
-				return
+				repoIDs = deptRepoIDs
 			}
 		}
 		trend, err := defectlifecycle.LedgerTrend(models.DB, tt.ID, repoIDs)
@@ -1124,23 +1363,18 @@ func GetDynamicCampaignTrends(c *gin.Context) {
 		if repoID, err := strconv.Atoi(repoIDStr); err == nil && repoID > 0 {
 			query = query.Where("repo_id = ?", repoID)
 		}
-	} else if deptName != "" {
-		var dept models.Department
-		if err := models.DB.Where("name = ?", deptName).First(&dept).Error; err != nil {
-			c.JSON(http.StatusOK, []defectlifecycle.CampaignTrendPoint{})
+	} else {
+		deptRepoIDs, hasDeptFilter, err := resolveCampaignDeptRepoIDs(deptIDParam, deptName)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		var repos []models.Repository
-		if err := models.DB.Where("department_id = ?", dept.ID).Find(&repos).Error; err == nil {
-			var repoIDs []uint
-			for _, r := range repos {
-				repoIDs = append(repoIDs, r.ID)
+		if hasDeptFilter {
+			if len(deptRepoIDs) == 0 {
+				c.JSON(http.StatusOK, []defectlifecycle.CampaignTrendPoint{})
+				return
 			}
-			if len(repoIDs) > 0 {
-				query = query.Where("repo_id IN ?", repoIDs)
-			} else {
-				query = query.Where("1 = 0")
-			}
+			query = query.Where("repo_id IN ?", deptRepoIDs)
 		}
 	}
 

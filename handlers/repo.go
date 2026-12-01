@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	depttree "code-common/backend/depttree"
 	"code-shield/models"
 	"encoding/csv"
 	"fmt"
@@ -192,9 +193,9 @@ func applyRepoArchFilter(db *gorm.DB, query *gorm.DB, tablePrefix string, produc
 func GetRepos(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "25"))
-	deptID := c.Query("department_id")
+	deptID := strings.TrimSpace(c.Query("department_id"))
 	if deptID == "" {
-		deptID = c.Query("team_id") // fallback
+		deptID = strings.TrimSpace(c.Query("team_id")) // fallback
 	}
 	productID := strings.TrimSpace(c.Query("product_id"))
 	subsystemID := strings.TrimSpace(c.Query("subsystem_id"))
@@ -214,7 +215,15 @@ func GetRepos(c *gin.Context) {
 	query := models.DB.Model(&models.Repository{})
 
 	if deptID != "" {
-		query = query.Where("department_id = ?", deptID)
+		if deptID == "0" || strings.EqualFold(deptID, "unassigned") {
+			query = query.Where("department_id IS NULL")
+		} else if parsedID, err := strconv.ParseUint(deptID, 10, 64); err == nil && parsedID > 0 {
+			if subtreeIDs, err := depttree.ResolveSubtreeIDs(models.DB, uint(parsedID)); err == nil && len(subtreeIDs) > 0 {
+				query = query.Where("department_id IN ?", subtreeIDs)
+			} else {
+				query = query.Where("department_id = ?", parsedID)
+			}
+		}
 	}
 	query = applyRepoArchFilter(models.DB, query, "repositories.", productID, subsystemID, serviceGroup, false)
 	if owner != "" {
@@ -282,8 +291,11 @@ func ExportRepos(c *gin.Context) {
 	writer.Write([]string{"ID", "代码仓名称", "Repo URL", "归属部门", "负责人ID", "负责人姓名", "分支", "服务组", "创建时间"})
 	for _, r := range repos {
 		deptName := ""
-		if r.Department != nil && r.Department.Name != "" {
-			deptName = r.Department.Name
+		if r.Department != nil {
+			deptName = r.Department.DeptPath
+			if deptName == "" {
+				deptName = r.Department.Name
+			}
 		}
 		ownerIDStr := ""
 		ownerName := ""

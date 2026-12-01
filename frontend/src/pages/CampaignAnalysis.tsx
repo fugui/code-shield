@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Pagination, usePagination } from '@code/common';
+import {
+  Pagination,
+  usePagination,
+  DepartmentTreeSelect,
+  getShortDepartmentPath,
+  type Department,
+} from '@code/common';
 import { apiUrl } from '../config';
 import { useToast } from '../components/Toast';
 import AuditingWorkspace from '../components/AuditingWorkspace';
@@ -75,7 +81,9 @@ export interface CampaignRepoItem {
   id?: number;
   name?: string;
   repo_url?: string;
+  department_id?: number | null;
   department?: string;
+  dept_path?: string;
   owner_name?: string;
   total_issues: number;
   total_defects?: number;
@@ -95,6 +103,11 @@ export interface CampaignRepoItem {
 }
 
 export interface CampaignDeptItem {
+  department_id: number;
+  parent_id?: number | null;
+  level?: number;
+  dept_path?: string;
+  has_children?: boolean;
   department: string;
   total_repos: number;
   scanned_repos: number;
@@ -139,8 +152,8 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
   const [trends, setTrends] = useState<CampaignTrendItem[]>([]);
   
   const [activeTab, setActiveTab] = useState<'repos' | 'depts' | 'trends'>('repos');
-  const [departments, setDepartments] = useState<string[]>([]);
-  const [selectedDept, setSelectedDept] = useState('');
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [selectedDept, setSelectedDept] = useState<number | null>(null);
   const { page: repoPage, pageSize: repoPageSize, setPage: setRepoPage } = usePagination({
     defaultPageSize: 25,
     pageKey: 'repoPage',
@@ -155,7 +168,7 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
   // Trend dimension
   const [trendScope, setTrendScope] = useState<'global' | 'repo' | 'dept'>('global');
   const [trendRepoId, setTrendRepoId] = useState('');
-  const [trendDeptName, setTrendDeptName] = useState('');
+  const [trendDeptId, setTrendDeptId] = useState<number | null>(null);
   
   // Audit Workspace Panel
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
@@ -201,9 +214,9 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
   };
   
   // Nested Department Repos
-  const [expandedDepts, setExpandedDepts] = useState<Record<string, boolean>>({});
-  const [deptRepos, setDeptRepos] = useState<Record<string, CampaignRepoItem[]>>({});
-  const [deptReposLoading, setDeptReposLoading] = useState<Record<string, boolean>>({});
+  const [expandedDepts, setExpandedDepts] = useState<Record<number, boolean>>({});
+  const [deptRepos, setDeptRepos] = useState<Record<number, CampaignRepoItem[]>>({});
+  const [deptReposLoading, setDeptReposLoading] = useState<Record<number, boolean>>({});
   const [exportingDepts, setExportingDepts] = useState(false);
 
   const exportDeptsExcel = async () => {
@@ -249,23 +262,29 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
     }
   };
 
-  const toggleDeptExpand = (deptName: string) => {
-    const isExpanding = !expandedDepts[deptName];
-    setExpandedDepts(prev => ({ ...prev, [deptName]: isExpanding }));
-    
-    if (isExpanding && !deptRepos[deptName]) {
-      setDeptReposLoading(prev => ({ ...prev, [deptName]: true }));
-      fetch(apiUrl(`/api/analysis/${campaign}/repos?department=${encodeURIComponent(deptName)}`))
+  const toggleDeptExpand = (dept: CampaignDeptItem) => {
+    const deptKey = dept.department_id;
+    const isExpanding = !expandedDepts[deptKey];
+    setExpandedDepts(prev => ({ ...prev, [deptKey]: isExpanding }));
+
+    if (isExpanding && !deptRepos[deptKey]) {
+      setDeptReposLoading(prev => ({ ...prev, [deptKey]: true }));
+      fetch(apiUrl(`/api/analysis/${campaign}/repos?department_id=${deptKey}`))
         .then(res => res.json())
         .then(data => {
-          setDeptRepos(prev => ({ ...prev, [deptName]: Array.isArray(data) ? data : [] }));
+          const allItems: CampaignRepoItem[] = Array.isArray(data) ? data : [];
+          // 存在子部门时只在本层下展示直属代码仓，子部门在树形行内独立展开
+          const directItems = dept.has_children
+            ? allItems.filter(r => (r.department_id ?? 0) === deptKey)
+            : allItems;
+          setDeptRepos(prev => ({ ...prev, [deptKey]: directItems }));
         })
         .catch(err => {
           console.error(err);
-          showToast(`获取部门 ${deptName} 的代码仓失败`, 'error');
+          showToast(`获取部门 ${dept.dept_path || dept.department} 的代码仓失败`, 'error');
         })
         .finally(() => {
-          setDeptReposLoading(prev => ({ ...prev, [deptName]: false }));
+          setDeptReposLoading(prev => ({ ...prev, [deptKey]: false }));
         });
     }
   };
@@ -281,7 +300,6 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
   // Initialize and load core resources
   useEffect(() => {
     fetchDepartments();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fetch 函数为组件内普通函数，加入依赖会导致每次渲染重复拉取
   }, [campaign, taskTypeName]);
 
   // Sync content based on tab and filters
@@ -294,16 +312,14 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
       fetchTrendsData();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetch 函数为组件内普通函数，加入依赖会导致每次渲染重复拉取
-  }, [activeTab, selectedDept, sortField, sortOrder, trendScope, trendRepoId, trendDeptName, campaign]);
+  }, [activeTab, selectedDept, sortField, sortOrder, trendScope, trendRepoId, trendDeptId, campaign]);
 
   const fetchDepartments = () => {
-    fetch(apiUrl(`/api/analysis/${campaign}/departments`))
+    fetch(apiUrl('/api/departments'))
       .then(res => res.json())
       .then(data => {
-        if (Array.isArray(data)) {
-          const list = data.map(d => d.department).filter(Boolean);
-          setDepartments(list);
-        }
+        const list = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
+        setDepartments(list);
       })
       .catch(console.error);
   };
@@ -315,7 +331,7 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
       sort_order: sortOrder,
     });
     if (keyword) params.append('keyword', keyword);
-    if (selectedDept) params.append('department', selectedDept);
+    if (selectedDept !== null) params.append('department_id', String(selectedDept));
 
     fetch(apiUrl(`/api/analysis/${campaign}/repos?${params.toString()}`))
       .then(res => res.json())
@@ -367,12 +383,12 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
       }
       params.append('repo_id', trendRepoId);
     } else if (trendScope === 'dept') {
-      if (!trendDeptName) {
+      if (trendDeptId === null) {
         setTrends([]);
         setLoading(false);
         return;
       }
-      params.append('department', trendDeptName);
+      params.append('department_id', String(trendDeptId));
     }
 
     fetch(apiUrl(`/api/analysis/${campaign}/trends?${params.toString()}`))
@@ -535,7 +551,7 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
       );
     }
 
-    if (trendScope === 'dept' && !trendDeptName) {
+    if (trendScope === 'dept' && trendDeptId === null) {
       return (
         <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--color-text-muted)' }}>
           请在上方下拉菜单中选择要查看的具体部门
@@ -767,34 +783,18 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
                 <SearchIcon />
               </span>
             </div>
-            <select
+            <DepartmentTreeSelect
+              departments={departments}
               value={selectedDept}
-              onChange={e => {
-                setSelectedDept(e.target.value);
+              onChange={val => {
+                setSelectedDept(val);
                 setRepoPage(1);
               }}
-              style={{
-                padding: '0.4rem 2rem 0.4rem 0.75rem',
-                borderRadius: '6px',
-                border: '1px solid var(--border-color)',
-                background: 'var(--card-bg)',
-                color: 'var(--text-color)',
-                fontSize: '0.85rem',
-                outline: 'none',
-                cursor: 'pointer',
-                minWidth: '150px',
-                appearance: 'none',
-                backgroundImage: `url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e")`,
-                backgroundRepeat: 'no-repeat',
-                backgroundPosition: 'right 8px center',
-                backgroundSize: '16px'
-              }}
-            >
-              <option value="">所有归属部门</option>
-              {departments.map(d => (
-                <option key={d} value={d}>{d}</option>
-              ))}
-            </select>
+              includeUnassigned
+              unassignedLabel="未分配部门"
+              placeholder="全部部门"
+              style={{ minWidth: 200 }}
+            />
             <button
               className="btn btn-primary"
               onClick={() => {
@@ -902,7 +902,13 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
                             r.repo_name
                           )}
                         </td>
-                        <td style={styles.tableCell}>{r.department || '-'}</td>
+                        <td style={styles.tableCell}>
+                          {(() => {
+                            const fullPath = r.dept_path || r.department;
+                            if (!fullPath) return <span style={{ color: 'var(--color-text-muted)' }}>未分配部门</span>;
+                            return <span title={fullPath}>{getShortDepartmentPath(fullPath, 2)}</span>;
+                          })()}
+                        </td>
                         <td style={styles.tableCell}>{r.owner_name}</td>
                         <td style={{ ...styles.tableCell, fontWeight: 500 }}>{isEntityMode ? (r.total_entities || r.total_issues) : r.total_issues}</td>
                         {isEntityMode && (
@@ -1026,8 +1032,273 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
           )}
 
           {/* TAB 2: DEPARTMENTS RANKING */}
-          {activeTab === 'depts' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+          {activeTab === 'depts' && (() => {
+            const deptIdSet = new Set(depts.map(item => item.department_id));
+            const childrenByParent = new Map<number, CampaignDeptItem[]>();
+            const rootDepts: CampaignDeptItem[] = [];
+            depts.forEach(item => {
+              if (item.department_id !== 0 && item.parent_id && deptIdSet.has(item.parent_id)) {
+                const arr = childrenByParent.get(item.parent_id) || [];
+                arr.push(item);
+                childrenByParent.set(item.parent_id, arr);
+              } else {
+                rootDepts.push(item);
+              }
+            });
+
+            const renderDeptRow = (d: CampaignDeptItem, rankLabel: string, depth: number): React.ReactNode => {
+              const rateVal = isEntityMode ? (d.pass_rate || 0) : (d.fix_rate || 0);
+              const deptKey = d.department_id;
+              const isExpanded = Boolean(expandedDepts[deptKey]);
+              const childDepts = childrenByParent.get(deptKey) || [];
+              const directRepos = deptRepos[deptKey] || [];
+              const isLoadingRepos = Boolean(deptReposLoading[deptKey]);
+              const shouldShowRepoPanel = isExpanded && (isLoadingRepos || directRepos.length > 0 || childDepts.length === 0);
+
+              return (
+                <React.Fragment key={deptKey}>
+                  <tr
+                    onClick={() => toggleDeptExpand(d)}
+                    className="code-interactive-row"
+                    style={{ borderBottom: '1px solid var(--border-color)', cursor: 'pointer' }}
+                  >
+                    <td style={{ ...styles.tableCell, fontWeight: depth === 0 ? 600 : 500, paddingLeft: `${16 + depth * 22}px` }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }} title={d.dept_path || d.department}>
+                        <span style={{ display: 'inline-block', minWidth: '22px', color: 'var(--color-text-muted)', fontSize: '0.8rem', fontWeight: 700 }}>{rankLabel}</span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', transition: 'transform 0.2s', transform: isExpanded ? 'rotate(90deg)' : 'rotate(0deg)', color: 'var(--color-text-secondary)' }}>
+                          <ChevronRightIcon />
+                        </span>
+                        {depth > 0 && <span style={{ color: 'var(--color-text-muted)' }}>└</span>}
+                        <span>{d.department}</span>
+                        {d.has_children && (
+                          <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 400 }}>
+                            (含子部门)
+                          </span>
+                        )}
+                      </span>
+                    </td>
+                    <td style={styles.tableCell}>{d.scanned_repos}/{d.total_repos || 0}</td>
+                    <td style={styles.tableCell}>{d.total_issues}</td>
+                    <td style={{ ...styles.tableCell, color: isEntityMode ? 'var(--color-success)' : (d.open_issues > 0 ? 'var(--color-danger)' : 'inherit'), fontWeight: 600 }}>
+                      {isEntityMode ? (d.pass_count || 0) : d.open_issues}
+                    </td>
+                    <td style={{ ...styles.tableCell, color: (d.blocking || 0) > 0 ? 'var(--color-danger)' : 'inherit', fontWeight: (d.blocking || 0) > 0 ? 600 : 'normal' }}>
+                      {d.blocking || 0}
+                    </td>
+                    <td style={{ ...styles.tableCell, color: (d.critical || 0) > 0 ? 'var(--color-warning)' : 'inherit', fontWeight: (d.critical || 0) > 0 ? 600 : 'normal' }}>
+                      {d.critical || 0}
+                    </td>
+                    <td style={styles.tableCell}>
+                      <span style={{ fontWeight: 700, color: rateVal >= 85 ? 'var(--color-success)' : rateVal >= 50 ? 'var(--color-warning)' : 'var(--color-danger)' }}>
+                        {rateVal.toFixed(1)}%
+                      </span>
+                    </td>
+                  </tr>
+                  {isExpanded && childDepts.map((child, childIdx) => renderDeptRow(child, `${rankLabel}.${childIdx + 1}`, depth + 1))}
+                  {shouldShowRepoPanel && (
+                    <tr>
+                      <td colSpan={7} style={{ padding: `0.75rem 1.5rem 0.75rem ${24 + depth * 22}px`, background: 'var(--bg-color)', borderBottom: '1px solid var(--border-color)' }}>
+                        {isLoadingRepos ? (
+                          <div style={{ display: 'flex', justifyContent: 'center', padding: '1.5rem' }}>
+                            <div style={{ animation: 'spin 1s linear infinite', border: '2px solid rgba(59, 130, 246, 0.1)', borderTop: '2px solid var(--primary-color)', borderRadius: '50%', width: '20px', height: '20px', marginRight: '0.5rem' }} />
+                            <span style={{ fontSize: '0.85rem', color: 'var(--color-text-secondary)' }}>正在加载该部门的直属代码仓...</span>
+                          </div>
+                        ) : directRepos.length === 0 ? (
+                          <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>
+                            暂无代码仓数据
+                          </div>
+                        ) : (
+                          <div style={{ border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', background: 'var(--card-bg)', boxShadow: 'var(--shadow-sm)' }}>
+                            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+                              <thead>
+                                <tr style={{ background: 'var(--bg-color)', borderBottom: '1px solid var(--border-color)' }}>
+                                  <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)', width: '60px' }}>序号</th>
+                                  <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>代码仓</th>
+                                  <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>负责人</th>
+                                  {isEntityMode ? (
+                                    <>
+                                      <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>用例总数</th>
+                                      <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>合格用例</th>
+                                      <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>致命</th>
+                                      <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>严重</th>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>审计缺陷数</th>
+                                      <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>未关闭缺陷数</th>
+                                      <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>致命</th>
+                                      <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>严重</th>
+                                    </>
+                                  )}
+                                  <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>{isEntityMode ? '合格率' : '修复进度'}</th>
+                                  <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>最近扫描</th>
+                                  <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>操作</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {directRepos.map((r: CampaignRepoItem, idx: number) => {
+                                  const repoRateVal = isEntityMode ? (r.pass_rate || 0) : (r.fix_rate || 0);
+                                  const auditDefects = r.total_defects || ((r.open_issues || 0) + (r.resolved_issues || 0)) || r.total_issues;
+                                  return (
+                                  <tr key={r.repo_id} className="code-interactive-row" style={{ borderBottom: '1px solid var(--border-color)' }}>
+                                    <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: 'var(--color-text-muted)', fontSize: '0.8rem', fontWeight: 500, width: '60px' }}>{idx + 1}</td>
+                                    <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', fontWeight: 600 }}>
+                                      {r.repo_url ? (
+                                        <a
+                                          href={sshToHttps(r.repo_url)}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          style={{ color: 'var(--primary-color)' }}
+                                        >
+                                          {r.repo_name}
+                                        </a>
+                                      ) : (
+                                        r.repo_name
+                                      )}
+                                    </td>
+                                    <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem' }}>{r.owner_name}</td>
+                                    {isEntityMode ? (
+                                      <>
+                                        <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem' }}>{r.total_entities || r.total_issues}</td>
+                                        <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: 'var(--color-success)', fontWeight: 600 }}>{r.pass_count || 0}</td>
+                                        <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: (r.blocking || 0) > 0 ? 'var(--color-danger)' : 'inherit', fontWeight: (r.blocking || 0) > 0 ? 600 : 'normal' }}>{r.blocking || 0}</td>
+                                        <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: (r.critical || 0) > 0 ? 'var(--color-warning)' : 'inherit', fontWeight: (r.critical || 0) > 0 ? 600 : 'normal' }}>{r.critical || 0}</td>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem' }}>{auditDefects}</td>
+                                        <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: (r.open_issues ?? r.total_issues) > 0 ? 'var(--color-danger)' : 'inherit', fontWeight: (r.open_issues ?? r.total_issues) > 0 ? 600 : 'normal' }}>
+                                          {r.open_issues ?? r.total_issues}
+                                        </td>
+                                        <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: r.blocking > 0 ? 'var(--color-danger)' : 'inherit', fontWeight: r.blocking > 0 ? 600 : 'normal' }}>{r.blocking}</td>
+                                        <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: r.critical > 0 ? 'var(--color-warning)' : 'inherit', fontWeight: r.critical > 0 ? 600 : 'normal' }}>{r.critical}</td>
+                                      </>
+                                    )}
+                                    <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem' }}>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: '95px' }}>
+                                        <span style={{ fontSize: '0.8rem', fontWeight: 600, width: '35px' }}>{repoRateVal.toFixed(0)}%</span>
+                                        <div style={{ flex: 1, height: '4px', borderRadius: '2px', background: 'var(--color-border-subtle)', overflow: 'hidden' }}>
+                                          <div style={{ height: '100%', borderRadius: '2px', width: `${repoRateVal}%`, background: repoRateVal >= 85 ? 'var(--color-success)' : repoRateVal >= 50 ? 'var(--color-warning)' : 'var(--color-danger)' }} />
+                                        </div>
+                                      </div>
+                                    </td>
+                                    <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem' }}>
+                                      {r.last_scan_time && r.last_scan_time !== '0001-01-01T00:00:00Z' ? (
+                                        r.last_task_id ? (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleOpenReport(r.last_task_id!);
+                                            }}
+                                            title={`点击查看最新扫描报告 (#${r.last_task_id})`}
+                                            className="code-link-btn"
+                                            style={{
+                                              background: 'none',
+                                              border: 'none',
+                                              padding: 0,
+                                              color: 'var(--primary-color)',
+                                              cursor: 'pointer',
+                                              fontSize: 'inherit',
+                                              fontWeight: 500,
+                                              textDecoration: 'underline',
+                                              textUnderlineOffset: '3px',
+                                              display: 'inline-flex',
+                                              alignItems: 'center',
+                                              gap: '3px',
+                                            }}
+                                          >
+                                            <span>{r.last_scan_time.substring(0, 10)}</span>
+                                            <ExternalLinkIcon size={12} />
+                                          </button>
+                                        ) : (
+                                          <span title={new Date(r.last_scan_time).toLocaleString()}>
+                                            {r.last_scan_time.substring(0, 10)}
+                                          </span>
+                                        )
+                                      ) : (
+                                        <span style={{ color: 'var(--color-text-muted)' }}>未扫描</span>
+                                      )}
+                                    </td>
+                                    <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem' }}>
+                                      <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                                        {(() => {
+                                          const hasReport = !!r.last_task_id;
+                                          const hasNotScanned = !r.last_scan_time || r.last_scan_time === '0001-01-01T00:00:00Z';
+                                          return (
+                                            <>
+                                              <button
+                                                type="button"
+                                                disabled={!hasReport}
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  if (r.last_task_id) handleOpenReport(r.last_task_id);
+                                                }}
+                                                title={hasReport ? `查看最新扫描报告 (#${r.last_task_id})` : "暂无已完成的扫描报告"}
+                                                className="code-icon-btn"
+                                                style={{
+                                                  border: 'none',
+                                                  color: !hasReport ? 'var(--color-border-primary)' : 'var(--primary-color)',
+                                                  cursor: !hasReport ? 'not-allowed' : 'pointer',
+                                                  borderRadius: '50%',
+                                                  display: 'inline-flex',
+                                                  alignItems: 'center',
+                                                  justifyContent: 'center',
+                                                  padding: '3px'
+                                                }}
+                                              >
+                                                <ReportIcon size={16} />
+                                              </button>
+                                              <button
+                                                type="button"
+                                                disabled={hasNotScanned}
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  openWorkspace(r.repo_id, r.repo_name);
+                                                }}
+                                                title={hasNotScanned ? "代码仓未进行首次扫描，无法审计" : "问题审计"}
+                                                className="code-icon-btn"
+                                                style={{
+                                                  border: 'none',
+                                                  color: hasNotScanned ? 'var(--color-border-primary)' : 'var(--primary-color)',
+                                                  cursor: hasNotScanned ? 'not-allowed' : 'pointer',
+                                                  borderRadius: '50%',
+                                                  display: 'inline-flex',
+                                                  alignItems: 'center',
+                                                  justifyContent: 'center',
+                                                  padding: '3px'
+                                                }}
+                                              >
+                                                <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                                                  <polyline points="14 2 14 8 20 8"></polyline>
+                                                  <circle cx="10" cy="13" r="2"></circle>
+                                                  <line x1="21" y1="21" x2="11.5" y2="14.8"></line>
+                                                </svg>
+                                              </button>
+                                            </>
+                                          );
+                                        })()}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );})}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              );
+            };
+
+            return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)', padding: '0.5rem 0.75rem', borderRadius: '6px', background: 'var(--color-bg-muted)' }}>
+                统计口径：父级部门指标自动聚合下级全部子部门，支持点击展开逐级下钻至子部门与直属代码仓；未设置归属部门的代码仓独立归入「未分配部门」。
+              </div>
               {/* Department Ranking Table */}
               <div className="card" style={{ padding: 0, overflowX: 'auto', border: '1px solid var(--border-color)' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -1043,244 +1314,13 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
                     </tr>
                   </thead>
                   <tbody>
-                    {depts.map((d, index) => {
-                      const rateVal = isEntityMode ? (d.pass_rate || 0) : (d.fix_rate || 0);
-                      return (
-                      <React.Fragment key={d.department}>
-                        <tr 
-                          onClick={() => toggleDeptExpand(d.department)}
-                          className="code-interactive-row"
-                          style={{ borderBottom: '1px solid var(--border-color)', cursor: 'pointer' }}
-                        >
-                          <td style={{ ...styles.tableCell, fontWeight: 600 }}>
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
-                              <span style={{ display: 'inline-block', width: '20px', color: 'var(--color-text-muted)', fontSize: '0.8rem', fontWeight: 700 }}>{index + 1}</span>
-                              <span style={{ display: 'inline-flex', alignItems: 'center', transition: 'transform 0.2s', transform: expandedDepts[d.department] ? 'rotate(90deg)' : 'rotate(0deg)', color: 'var(--color-text-secondary)' }}>
-                                <ChevronRightIcon />
-                              </span>
-                              {d.department}
-                            </span>
-                          </td>
-                          <td style={styles.tableCell}>{d.scanned_repos}/{d.total_repos || 0}</td>
-                          <td style={styles.tableCell}>{d.total_issues}</td>
-                          <td style={{ ...styles.tableCell, color: isEntityMode ? 'var(--color-success)' : (d.open_issues > 0 ? 'var(--color-danger)' : 'inherit'), fontWeight: 600 }}>
-                            {isEntityMode ? (d.pass_count || 0) : d.open_issues}
-                          </td>
-                          <td style={{ ...styles.tableCell, color: (d.blocking || 0) > 0 ? 'var(--color-danger)' : 'inherit', fontWeight: (d.blocking || 0) > 0 ? 600 : 'normal' }}>
-                            {d.blocking || 0}
-                          </td>
-                          <td style={{ ...styles.tableCell, color: (d.critical || 0) > 0 ? 'var(--color-warning)' : 'inherit', fontWeight: (d.critical || 0) > 0 ? 600 : 'normal' }}>
-                            {d.critical || 0}
-                          </td>
-                          <td style={styles.tableCell}>
-                            <span style={{ fontWeight: 700, color: rateVal >= 85 ? 'var(--color-success)' : rateVal >= 50 ? 'var(--color-warning)' : 'var(--color-danger)' }}>
-                              {rateVal.toFixed(1)}%
-                            </span>
-                          </td>
-                        </tr>
-                        {expandedDepts[d.department] && (
-                          <tr>
-                            <td colSpan={7} style={{ padding: '0.75rem 1.5rem', background: 'var(--bg-color)', borderBottom: '1px solid var(--border-color)' }}>
-                              {deptReposLoading[d.department] ? (
-                                <div style={{ display: 'flex', justifyContent: 'center', padding: '1.5rem' }}>
-                                  <div style={{ animation: 'spin 1s linear infinite', border: '2px solid rgba(59, 130, 246, 0.1)', borderTop: '2px solid #3b82f6', borderRadius: '50%', width: '20px', height: '20px', marginRight: '0.5rem' }} />
-                                  <span style={{ fontSize: '0.85rem', color: 'var(--color-text-secondary)' }}>正在加载该部门的代码仓...</span>
-                                </div>
-                              ) : !deptRepos[d.department] || deptRepos[d.department].length === 0 ? (
-                                <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>
-                                  暂无代码仓数据
-                                </div>
-                              ) : (
-                                <div style={{ border: '1px solid var(--border-color)', borderRadius: '8px', overflow: 'hidden', background: 'var(--card-bg)', boxShadow: 'var(--shadow-sm)' }}>
-                                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-                                    <thead>
-                                      <tr style={{ background: 'var(--bg-color)', borderBottom: '1px solid var(--border-color)' }}>
-                                        <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)', width: '60px' }}>序号</th>
-                                        <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>代码仓</th>
-                                        <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>负责人</th>
-                                        {isEntityMode ? (
-                                          <>
-                                            <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>用例总数</th>
-                                            <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>合格用例</th>
-                                            <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>致命</th>
-                                            <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>严重</th>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>审计缺陷数</th>
-                                            <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>未关闭缺陷数</th>
-                                            <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>致命</th>
-                                            <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>严重</th>
-                                          </>
-                                        )}
-                                        <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>{isEntityMode ? '合格率' : '修复进度'}</th>
-                                        <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>最近扫描</th>
-                                        <th style={{ ...styles.tableHeader, padding: '0.6rem 0.8rem', cursor: 'default', borderBottom: '1px solid var(--border-color)' }}>操作</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {deptRepos[d.department].map((r: CampaignRepoItem, idx: number) => {
-                                        const rateVal = isEntityMode ? (r.pass_rate || 0) : (r.fix_rate || 0);
-                                        const auditDefects = r.total_defects || ((r.open_issues || 0) + (r.resolved_issues || 0)) || r.total_issues;
-                                        return (
-                                        <tr key={r.repo_id} className="code-interactive-row" style={{ borderBottom: '1px solid var(--border-color)' }}>
-                                          <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: 'var(--color-text-muted)', fontSize: '0.8rem', fontWeight: 500, width: '60px' }}>{idx + 1}</td>
-                                          <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', fontWeight: 600 }}>
-                                            {r.repo_url ? (
-                                              <a
-                                                href={sshToHttps(r.repo_url)}
-                                                target="_blank"
-                                                rel="noreferrer"
-                                                style={{ color: 'var(--primary-color)' }}
-                                              >
-                                                {r.repo_name}
-                                              </a>
-                                            ) : (
-                                              r.repo_name
-                                            )}
-                                          </td>
-                                          <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem' }}>{r.owner_name}</td>
-                                          {isEntityMode ? (
-                                            <>
-                                              <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem' }}>{r.total_entities || r.total_issues}</td>
-                                              <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: 'var(--color-success)', fontWeight: 600 }}>{r.pass_count || 0}</td>
-                                              <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: (r.blocking || 0) > 0 ? 'var(--color-danger)' : 'inherit', fontWeight: (r.blocking || 0) > 0 ? 600 : 'normal' }}>{r.blocking || 0}</td>
-                                              <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: (r.critical || 0) > 0 ? 'var(--color-warning)' : 'inherit', fontWeight: (r.critical || 0) > 0 ? 600 : 'normal' }}>{r.critical || 0}</td>
-                                            </>
-                                          ) : (
-                                            <>
-                                              <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem' }}>{auditDefects}</td>
-                                              <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: (r.open_issues ?? r.total_issues) > 0 ? 'var(--color-danger)' : 'inherit', fontWeight: (r.open_issues ?? r.total_issues) > 0 ? 600 : 'normal' }}>
-                                                {r.open_issues ?? r.total_issues}
-                                              </td>
-                                              <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: r.blocking > 0 ? 'var(--color-danger)' : 'inherit', fontWeight: r.blocking > 0 ? 600 : 'normal' }}>{r.blocking}</td>
-                                              <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem', color: r.critical > 0 ? 'var(--color-warning)' : 'inherit', fontWeight: r.critical > 0 ? 600 : 'normal' }}>{r.critical}</td>
-                                            </>
-                                          )}
-                                          <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: '95px' }}>
-                                              <span style={{ fontSize: '0.8rem', fontWeight: 600, width: '35px' }}>{rateVal.toFixed(0)}%</span>
-                                              <div style={{ flex: 1, height: '4px', borderRadius: '2px', background: 'var(--color-border-subtle)', overflow: 'hidden' }}>
-                                                <div style={{ height: '100%', borderRadius: '2px', width: `${rateVal}%`, background: rateVal >= 85 ? 'var(--color-success)' : rateVal >= 50 ? 'var(--color-warning)' : 'var(--color-danger)' }} />
-                                              </div>
-                                            </div>
-                                          </td>
-                                          <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem' }}>
-                                            {r.last_scan_time && r.last_scan_time !== '0001-01-01T00:00:00Z' ? (
-                                              r.last_task_id ? (
-                                                <button
-                                                  type="button"
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    handleOpenReport(r.last_task_id!);
-                                                  }}
-                                                  title={`点击查看最新扫描报告 (#${r.last_task_id})`}
-                                                  className="code-link-btn"
-                                                  style={{
-                                                    background: 'none',
-                                                    border: 'none',
-                                                    padding: 0,
-                                                    color: 'var(--primary-color)',
-                                                    cursor: 'pointer',
-                                                    fontSize: 'inherit',
-                                                    fontWeight: 500,
-                                                    textDecoration: 'underline',
-                                                    textUnderlineOffset: '3px',
-                                                    display: 'inline-flex',
-                                                    alignItems: 'center',
-                                                    gap: '3px',
-                                                  }}
-                                                >
-                                                  <span>{r.last_scan_time.substring(0, 10)}</span>
-                                                  <ExternalLinkIcon size={12} />
-                                                </button>
-                                              ) : (
-                                                <span title={new Date(r.last_scan_time).toLocaleString()}>
-                                                  {r.last_scan_time.substring(0, 10)}
-                                                </span>
-                                              )
-                                            ) : (
-                                              <span style={{ color: 'var(--color-text-muted)' }}>未扫描</span>
-                                            )}
-                                          </td>
-                                          <td style={{ ...styles.tableCell, padding: '0.6rem 0.8rem' }}>
-                                            <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-                                              {(() => {
-                                                const hasReport = !!r.last_task_id;
-                                                const hasNotScanned = !r.last_scan_time || r.last_scan_time === '0001-01-01T00:00:00Z';
-                                                return (
-                                                  <>
-                                                    <button
-                                                      type="button"
-                                                      disabled={!hasReport}
-                                                      onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        if (r.last_task_id) handleOpenReport(r.last_task_id);
-                                                      }}
-                                                      title={hasReport ? `查看最新扫描报告 (#${r.last_task_id})` : "暂无已完成的扫描报告"}
-                                                      className="code-icon-btn"
-                                                      style={{
-                                                        border: 'none',
-                                                        color: !hasReport ? 'var(--color-border-primary)' : 'var(--primary-color)',
-                                                        cursor: !hasReport ? 'not-allowed' : 'pointer',
-                                                        borderRadius: '50%',
-                                                        display: 'inline-flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                        padding: '3px'
-                                                      }}
-                                                    >
-                                                      <ReportIcon size={16} />
-                                                    </button>
-                                                    <button 
-                                                      type="button"
-                                                      disabled={hasNotScanned}
-                                                      onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        openWorkspace(r.repo_id, r.repo_name);
-                                                      }}
-                                                      title={hasNotScanned ? "代码仓未进行首次扫描，无法审计" : "问题审计"}
-                                                      className="code-icon-btn"
-                                                      style={{
-                                                        border: 'none',
-                                                        color: hasNotScanned ? 'var(--color-border-primary)' : 'var(--primary-color)',
-                                                        cursor: hasNotScanned ? 'not-allowed' : 'pointer',
-                                                        borderRadius: '50%',
-                                                        display: 'inline-flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                        padding: '3px'
-                                                      }}
-                                                    >
-                                                      <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                                                        <polyline points="14 2 14 8 20 8"></polyline>
-                                                        <circle cx="10" cy="13" r="2"></circle>
-                                                        <line x1="21" y1="21" x2="11.5" y2="14.8"></line>
-                                                      </svg>
-                                                    </button>
-                                                  </>
-                                                );
-                                              })()}
-                                            </div>
-                                          </td>
-                                        </tr>
-                                      );})}
-                                    </tbody>
-                                  </table>
-                                </div>
-                              )}
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
-                    );
-                    })}
+                    {rootDepts.map((d, index) => renderDeptRow(d, String(index + 1), 0))}
                   </tbody>
                 </table>
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* TAB 3: TREND ANALYSIS */}
           {activeTab === 'trends' && (
@@ -1318,16 +1358,15 @@ export default function CampaignAnalysis({ campaign, title, description, taskTyp
                 </label>
 
                 {trendScope === 'dept' && (
-                  <select 
-                    value={trendDeptName} 
-                    onChange={e => setTrendDeptName(e.target.value)}
-                    style={{ padding: '0.25rem 0.5rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-color)', fontSize: '0.85rem', color: 'var(--text-color)', outline: 'none' }}
-                  >
-                    <option value="">选择部门...</option>
-                    {departments.map(d => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
-                  </select>
+                  <DepartmentTreeSelect
+                    departments={departments}
+                    value={trendDeptId}
+                    onChange={val => setTrendDeptId(val)}
+                    includeUnassigned
+                    unassignedLabel="未分配部门"
+                    placeholder="选择部门..."
+                    style={{ minWidth: 220 }}
+                  />
                 )}
               </div>
 

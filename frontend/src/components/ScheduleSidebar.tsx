@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Drawer } from '@code/common';
+import { Drawer, DepartmentTreeSelect, type Department } from '@code/common';
 import { apiUrl } from '../config';
 
 interface ArchProductOption {
@@ -23,7 +23,7 @@ interface ScheduleSidebarProps {
   onClose: () => void;
   onSave: (form: ScheduleFormData) => void;
   editingSchedule?: any;
-  teams: any[];
+  teams: Department[];
   repos: any[];
   products?: ArchProductOption[];
   archSubsystems?: ArchSubsystemOption[];
@@ -411,30 +411,18 @@ export default function ScheduleSidebar({
               )}
 
               {form.target_mode === 'team' && (
-                <div style={{ marginTop: '0.75rem', display: 'flex', flexWrap: 'wrap', gap: '0.6rem' }}>
+                <div style={{ marginTop: '0.75rem' }}>
                   {teams.length === 0 ? (
-                    <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>暂无部门数据</span>
-                  ) : teams.map(team => (
-                    <label key={team.id} style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', cursor: 'pointer', padding: '0.3rem 0.6rem', borderRadius: '6px', background: (form.target_values || []).includes(team.id) ? 'rgba(37,99,235,0.08)' : 'transparent', border: `1px solid ${(form.target_values || []).includes(team.id) ? 'var(--primary-color)' : 'var(--border-color)'}`, transition: 'all 0.15s' }}>
-                      <input
-                        type="checkbox"
-                        checked={(form.target_values || []).includes(team.id)}
-                        onChange={(e) => {
-                          const newVals = e.target.checked
-                            ? [...(form.target_values || []), team.id]
-                            : (form.target_values || []).filter((id: any) => id !== team.id);
-                          setForm({ ...form, target_values: newVals });
-                        }}
-                        style={{ display: 'none' }}
-                      />
-                      <span style={{ width: 16, height: 16, borderRadius: 4, border: `2px solid ${(form.target_values || []).includes(team.id) ? 'var(--primary-color)' : '#cbd5e1'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', background: (form.target_values || []).includes(team.id) ? 'var(--primary-color)' : 'transparent', transition: 'all 0.15s' }}>
-                        {(form.target_values || []).includes(team.id) && (
-                          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
-                        )}
-                      </span>
-                      {team.name}
-                    </label>
-                  ))}
+                    <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>暂无部门数据</span>
+                  ) : (
+                    <DepartmentTreeSelect
+                      mode="multiple"
+                      departments={teams}
+                      value={(form.target_values || []).map(Number).filter(n => !Number.isNaN(n) && n > 0)}
+                      onChange={ids => setForm({ ...form, target_values: ids })}
+                      placeholder="选择目标部门（自动包含子部门）..."
+                    />
+                  )}
                 </div>
               )}
 

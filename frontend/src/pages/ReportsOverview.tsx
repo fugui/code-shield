@@ -1,6 +1,15 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Pagination, usePagination, useConfirm, EmptyState } from '@code/common';
+import {
+  Pagination,
+  usePagination,
+  useConfirm,
+  EmptyState,
+  DepartmentTreeSelect,
+  getDepartmentDisplayPath,
+  getShortDepartmentPath,
+  type Department,
+} from '@code/common';
 
 
 import { useToast } from '../components/Toast';
@@ -48,7 +57,7 @@ function ReportsOverview() {
   const { page, pageSize } = usePagination({ defaultPageSize: 25 });
 
   const [items, setItems] = useState<any[]>([]);
-  const [teams, setTeams] = useState<any[]>([]);
+  const [teams, setTeams] = useState<Department[]>([]);
   const [taskTypes, setTaskTypes] = useState<any[]>([]);
   const [subsystems, setSubsystems] = useState<string[]>([]);
   const [products, setProducts] = useState<ArchProductOption[]>([]);
@@ -110,7 +119,7 @@ function ReportsOverview() {
       pageSize: pageSize.toString(),
       status: 'success,degraded', // Show complete and coverage-degraded reports
     });
-    if (filterTeam) params.append('team_id', filterTeam);
+    if (filterTeam !== '') params.append('department_id', filterTeam);
     if (filterProduct) params.append('product_id', filterProduct);
     if (filterSubsystem) {
       params.append('subsystem_id', filterSubsystem);
@@ -349,16 +358,16 @@ function ReportsOverview() {
         </div>
 
         {/* Team */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', minWidth: '150px' }}>
-          <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>归属部门</label>
-          <select
-            value={filterTeam}
-            onChange={e => handleFilterChange('team', e.target.value)}
-            style={{ padding: '0.5rem 0.75rem', borderRadius: '6px', border: '1px solid var(--border-color)', outline: 'none', fontSize: '0.875rem', background: 'var(--bg-color)', color: 'var(--text-color)', cursor: 'pointer' }}
-          >
-            <option value="">全部部门</option>
-            {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', minWidth: '200px' }}>
+          <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-secondary)' }}>归属部门</label>
+          <DepartmentTreeSelect
+            departments={teams}
+            value={filterTeam === '' ? null : Number(filterTeam)}
+            onChange={val => handleFilterChange('team', val === null ? '' : String(val))}
+            includeUnassigned
+            unassignedLabel="未分配部门"
+            placeholder="全部部门"
+          />
         </div>
 
         {/* Owner */}
@@ -517,7 +526,14 @@ function ReportsOverview() {
                     );
                   })() : <span style={{ color: 'var(--color-text-muted)' }}>已删除仓库</span>}
                 </td>
-                <td>{item.repo?.department?.name || teams.find(t => t.id === item.repo?.department_id)?.name || '-'}</td>
+                <td>
+                  {(() => {
+                    const deptObj = item.repo?.department || teams.find(t => t.id === item.repo?.department_id);
+                    const fullPath = getDepartmentDisplayPath(deptObj);
+                    if (!fullPath) return <span style={{ color: 'var(--color-text-muted)' }}>未分配部门</span>;
+                    return <span title={fullPath}>{getShortDepartmentPath(fullPath, 2)}</span>;
+                  })()}
+                </td>
                 <td>
                   <span style={{ color: 'var(--color-text-secondary)' }}>{item.repo?.owner?.name || item.repo?.owner?.username || '-'}</span>
                 </td>
