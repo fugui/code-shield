@@ -2464,16 +2464,16 @@
   color: #10b981 !important;
 }
 
-.text-danger {
-  color: #ef4444 !important;
+.report-debate-kpi-value.text-danger {
+  color: var(--color-danger);
 }
 
-.text-warning {
-  color: #f59e0b !important;
+.report-debate-kpi-value.text-warning {
+  color: var(--color-warning);
 }
 
-.text-primary {
-  color: var(--color-primary, #2563eb) !important;
+.report-debate-kpi-value.text-primary {
+  color: var(--color-primary);
 }
 
 /* 工具栏与筛选区域 */
