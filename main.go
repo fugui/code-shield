@@ -5,10 +5,12 @@ import (
 	"embed"
 	"flag"
 	"log"
+	"os"
 
 	commonAudit "code-common/backend/audit"
 	commonAuth "code-common/backend/auth"
 	commonServer "code-common/backend/server"
+	commonVersion "code-common/backend/version"
 	"code-shield/cron_jobs"
 	"code-shield/handlers"
 	"code-shield/models"
@@ -20,22 +22,21 @@ import (
 //go:embed all:frontend/dist
 var frontendFS embed.FS
 
-// 构建时通过 -ldflags 注入
-var (
-	Version   = "dev"
-	CommitID  = "unknown"
-	BuildTime = "unknown"
-)
-
 func main() {
 	staleAction := flag.String("stale", "recover", "Action for stale (pending/running) tasks found at startup: 'recover' (re-enqueue), 'ignore' (leave as is), 'delete' (delete from database)")
+	showVersion := flag.Bool("version", false, "显示版本信息并退出")
 	flag.Parse()
+
+	if *showVersion {
+		commonVersion.PrintCLI("Code-Shield")
+		os.Exit(0)
+	}
 
 	if *staleAction != "recover" && *staleAction != "ignore" && *staleAction != "delete" {
 		log.Fatalf("Invalid -stale option: %q. Allowed values: recover, ignore, delete", *staleAction)
 	}
 
-	log.Printf("Code-Shield Server %s (commit: %s, built: %s)\n", Version, CommitID, BuildTime)
+	commonVersion.LogStartup("Code-Shield", "启动微前端业务子服务")
 
 	// Load global configuration
 	if err := models.LoadConfig("config.yaml"); err != nil {
