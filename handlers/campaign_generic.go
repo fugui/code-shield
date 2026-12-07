@@ -644,6 +644,53 @@ func GetDynamicCampaignFinding(c *gin.Context) {
 	c.JSON(http.StatusOK, finding)
 }
 
+type optionalAssigneeID struct {
+	Set   bool
+	Value *uint
+}
+
+func (o *optionalAssigneeID) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" {
+		o.Value = nil
+		return nil
+	}
+
+	var num int64
+	if err := json.Unmarshal(data, &num); err == nil {
+		if num <= 0 {
+			o.Value = nil
+		} else {
+			converted := uint(num)
+			o.Value = &converted
+		}
+		return nil
+	}
+
+	var str string
+	if err := json.Unmarshal(data, &str); err == nil {
+		str = strings.TrimSpace(str)
+		if str == "" {
+			o.Value = nil
+			return nil
+		}
+		parsed, err := strconv.ParseInt(str, 10, 64)
+		if err != nil {
+			return fmt.Errorf("invalid assignee_id: %w", err)
+		}
+		if parsed <= 0 {
+			o.Value = nil
+		} else {
+			converted := uint(parsed)
+			o.Value = &converted
+		}
+		return nil
+	}
+
+	return fmt.Errorf("invalid assignee_id: %s", trimmed)
+}
+
 // UpdateDynamicCampaignFinding 通用更新专项缺陷状态与审计指派
 func UpdateDynamicCampaignFinding(c *gin.Context) {
 	idStr := c.Param("id")
@@ -667,30 +714,17 @@ func UpdateDynamicCampaignFinding(c *gin.Context) {
 			return
 		}
 		var input struct {
-			Status     string      `json:"status"`
-			AssigneeID interface{} `json:"assignee_id"`
-			Feedback   string      `json:"feedback"`
+			Status     string             `json:"status"`
+			AssigneeID optionalAssigneeID `json:"assignee_id"`
+			Feedback   string             `json:"feedback"`
 		}
 		if err := c.ShouldBindJSON(&input); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		var assigneeID *uint
-		switch value := input.AssigneeID.(type) {
-		case float64:
-			if value > 0 {
-				converted := uint(value)
-				assigneeID = &converted
-			}
-		case int:
-			if value > 0 {
-				converted := uint(value)
-				assigneeID = &converted
-			}
-		}
 		workflowInput := defectlifecycle.DefectWorkflowInput{
 			Status: input.Status, Feedback: input.Feedback,
-			AssigneeID: assigneeID, AssigneeSet: input.AssigneeID != nil,
+			AssigneeID: input.AssigneeID.Value, AssigneeSet: input.AssigneeID.Set,
 			ActorID: userIDValue.(uint),
 		}
 		updated, err := defectlifecycle.UpdateDefectWorkflow(models.DB, uint(id), workflowInput)
@@ -718,11 +752,11 @@ func UpdateDynamicCampaignFinding(c *gin.Context) {
 	oldFinding := finding
 
 	var input struct {
-		Status     string      `json:"status"`
-		AssigneeID interface{} `json:"assignee_id"`
-		Feedback   string      `json:"feedback"`
-		Severity   string      `json:"severity"`
-		Category   string      `json:"category"`
+		Status     string             `json:"status"`
+		AssigneeID optionalAssigneeID `json:"assignee_id"`
+		Feedback   string             `json:"feedback"`
+		Severity   string             `json:"severity"`
+		Category   string             `json:"category"`
 	}
 
 	if err := c.ShouldBindJSON(&input); err != nil {
@@ -793,25 +827,8 @@ func UpdateDynamicCampaignFinding(c *gin.Context) {
 		finding.Category = input.Category
 	}
 
-	if input.AssigneeID != nil {
-		switch val := input.AssigneeID.(type) {
-		case float64:
-			if val <= 0 {
-				finding.AssigneeID = nil
-			} else {
-				valUint := uint(val)
-				finding.AssigneeID = &valUint
-			}
-		case int:
-			if val <= 0 {
-				finding.AssigneeID = nil
-			} else {
-				valUint := uint(val)
-				finding.AssigneeID = &valUint
-			}
-		default:
-			finding.AssigneeID = nil
-		}
+	if input.AssigneeID.Set {
+		finding.AssigneeID = input.AssigneeID.Value
 	}
 
 	if err := models.DB.Save(&finding).Error; err != nil {

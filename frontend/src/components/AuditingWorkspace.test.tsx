@@ -59,12 +59,37 @@ function renderWorkspace(governanceMode: 'full_ledger' | 'entity_assessment' = '
   );
 }
 
+const mockUsers = [
+  { id: 1, name: 'Tester', employee_id: 'E001', username: 'tester' },
+  { id: 2, name: 'Alice', employee_id: 'E002', username: 'alice' },
+  { id: 3, name: 'Bob', employee_id: 'E003', username: 'bob' },
+];
+
 function mockWorkspaceFetch(finding: Finding, includeFixURL = true) {
   let configRequested = false;
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+  let currentFinding: Finding = { ...finding };
+  const patchPayloads: Array<Record<string, unknown>> = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input.toString();
     if (url.includes('/api/me')) {
-      return jsonResponse({ id: 1, name: 'Tester' });
+      return jsonResponse(mockUsers[0]);
+    }
+    if (url.includes('/api/users')) {
+      const parsed = new URL(url, 'http://localhost');
+      const idParam = parsed.searchParams.get('id');
+      const searchParam = (parsed.searchParams.get('search') || '').trim().toLowerCase();
+      let items = mockUsers;
+      if (idParam) {
+        items = mockUsers.filter(u => String(u.id) === idParam);
+      } else if (searchParam) {
+        items = mockUsers.filter(
+          u =>
+            u.name.toLowerCase().includes(searchParam) ||
+            u.employee_id.toLowerCase().includes(searchParam) ||
+            u.username.toLowerCase().includes(searchParam),
+        );
+      }
+      return jsonResponse({ items, total: items.length });
     }
     if (url.includes('/api/tasks?')) {
       return jsonResponse({ items: [] });
@@ -77,16 +102,34 @@ function mockWorkspaceFetch(finding: Finding, includeFixURL = true) {
     }
     if (url.includes('/api/analysis/coredump/findings?')) {
       return jsonResponse({
-        items: [finding],
+        items: [currentFinding],
         total: 1,
         page: 1,
         page_size: 10,
       });
     }
+    if (url.includes('/api/analysis/coredump/findings/') && init?.method === 'PATCH') {
+      const payload = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+      patchPayloads.push(payload);
+      const nextAssigneeId =
+        payload.assignee_id === null || payload.assignee_id === undefined
+          ? null
+          : Number(payload.assignee_id);
+      const nextAssignee = nextAssigneeId
+        ? mockUsers.find(u => u.id === nextAssigneeId)
+        : undefined;
+      currentFinding = {
+        ...currentFinding,
+        status: typeof payload.status === 'string' ? payload.status : currentFinding.status,
+        assignee_id: nextAssigneeId,
+        assignee: nextAssignee ? { id: nextAssignee.id, name: nextAssignee.name } : undefined,
+      };
+      return jsonResponse(currentFinding);
+    }
     return jsonResponse({ error: 'not found' }, false);
   });
   vi.stubGlobal('fetch', fetchMock);
-  return { fetchMock, isConfigRequested: () => configRequested };
+  return { fetchMock, isConfigRequested: () => configRequested, patchPayloads };
 }
 
 describe('AuditingWorkspace AI fix action', () => {
@@ -268,5 +311,117 @@ describe('AuditingWorkspace source link', () => {
 
     await screen.findByText('📌 缺陷机理与成因剖析');
     expect(screen.queryByTitle('在代码仓中查看源码')).toBeNull();
+  });
+});
+
+describe('AuditingWorkspace assignee selector', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    resetAIFixURLCache();
+  });
+
+  it('defaults unassigned finding to current user and stays cleared after clicking clear button', async () => {
+    mockWorkspaceFetch(baseFinding);
+    renderWorkspace();
+
+    const trigger = await screen.findByRole('button', { name: /Tester/ });
+    expect(trigger.getAttribute('aria-haspopup')).toBe('listbox');
+
+    const clearBtn = screen.getByRole('button', { name: '清空' });
+    fireEvent.click(clearBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('未指派（点击选择处理人）')).toBeTruthy();
+    });
+    // Ensure effect does not re-fill Tester back on subsequent renders
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 30));
+    });
+    expect(screen.getByText('未指派（点击选择处理人）')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '清空' })).toBeNull();
+  });
+
+  it('allows switching directly to another member without clearing first and submits assignee_id', async () => {
+    const { patchPayloads } = mockWorkspaceFetch(baseFinding);
+    renderWorkspace();
+
+    const trigger = await screen.findByRole('button', { name: /Tester/ });
+    fireEvent.click(trigger);
+
+    const searchInput = await screen.findByLabelText('搜索成员');
+    fireEvent.change(searchInput, { target: { value: 'Alice' } });
+
+    const aliceOption = await screen.findByRole('option', { name: /Alice/ });
+    fireEvent.click(aliceOption);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Alice/ })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '缺陷流转' }));
+
+    await waitFor(() => {
+      expect(patchPayloads).toHaveLength(1);
+    });
+    expect(patchPayloads[0]).toMatchObject({
+      status: 'open',
+      assignee_id: 2,
+    });
+  });
+
+  it('submits assignee_id: null when unassigned and keeps unassigned state after save', async () => {
+    const { patchPayloads } = mockWorkspaceFetch(baseFinding);
+    renderWorkspace();
+
+    const trigger = await screen.findByRole('button', { name: /Tester/ });
+    fireEvent.click(trigger);
+
+    const unassignBtn = await screen.findByRole('button', { name: '设为未指派' });
+    fireEvent.click(unassignBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('未指派（点击选择处理人）')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '缺陷流转' }));
+
+    await waitFor(() => {
+      expect(patchPayloads).toHaveLength(1);
+    });
+    expect(patchPayloads[0].assignee_id).toBeNull();
+
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 30));
+    });
+    expect(screen.getByText('未指派（点击选择处理人）')).toBeTruthy();
+  });
+
+  it('supports keyboard navigation (ArrowDown/Enter/Escape) without submitting parent form', async () => {
+    const { patchPayloads } = mockWorkspaceFetch(baseFinding);
+    renderWorkspace();
+
+    const trigger = await screen.findByRole('button', { name: /Tester/ });
+    fireEvent.click(trigger);
+
+    await screen.findByRole('option', { name: /Alice/ });
+    const searchInput = screen.getByLabelText('搜索成员');
+    fireEvent.keyDown(searchInput, { key: 'ArrowDown' });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Alice/ })).toBeTruthy();
+    });
+    expect(patchPayloads).toHaveLength(0);
+
+    // Reopen and press Escape to close while preserving Alice
+    fireEvent.click(screen.getByRole('button', { name: /Alice/ }));
+    const reopenedInput = await screen.findByLabelText('搜索成员');
+    fireEvent.keyDown(reopenedInput, { key: 'Escape' });
+
+    await waitFor(() => {
+      expect(screen.queryByLabelText('搜索成员')).toBeNull();
+    });
+    expect(screen.getByRole('button', { name: /Alice/ })).toBeTruthy();
   });
 });

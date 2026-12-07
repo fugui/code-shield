@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Drawer, EmptyState, getDepartmentDisplayPath, getShortDepartmentPath } from '@code/common';
 import { useToast } from '../components/Toast';
 import MemberSearchSelect from '../components/MemberSearchSelect';
@@ -142,6 +142,12 @@ export default function Workbench() {
 	const [editAssignee, setEditAssignee] = useState<number | ''>('');
 	const [editFeedback, setEditFeedback] = useState('');
 	const [saving, setSaving] = useState(false);
+	const editAssigneeTouchedRef = useRef(false);
+
+	const handleEditAssigneeChange = (memberId: number | '') => {
+		editAssigneeTouchedRef.current = true;
+		setEditAssignee(memberId);
+	};
 
 	// Team Repos section
 	const [myInfo, setMyInfo] = useState<any>(null);
@@ -247,16 +253,24 @@ export default function Workbench() {
 	};
 
 	const openAudit = (finding: WorkbenchFinding) => {
+		editAssigneeTouchedRef.current = false;
 		setSelectedFinding(finding);
 		setEditStatus(finding.status);
+		setEditAssignee(finding.assignee_id || myInfo?.id || '');
 		setEditFeedback('');
 		fetch(`/api/me`)
 			.then(res => res.json())
 			.then(myInfo => {
 				setMyInfo(myInfo);
-				setEditAssignee(finding.assignee_id || myInfo.id || '');
+				if (!finding.assignee_id && !editAssigneeTouchedRef.current) {
+					setEditAssignee(myInfo.id || '');
+				}
 			})
-			.catch(() => setEditAssignee(finding.assignee_id || ''));
+			.catch(() => {
+				if (!editAssigneeTouchedRef.current) {
+					setEditAssignee(finding.assignee_id || '');
+				}
+			});
 	};
 
 	const getSeverityStyle = (severity: string) =>
@@ -719,29 +733,46 @@ export default function Workbench() {
 										<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
 											<label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', textAlign: 'left', fontWeight: 500 }}>指派处理人</label>
 											{myInfo && (
-												<button
-													type="button"
-													onClick={() => setEditAssignee(myInfo.id)}
-													style={{
-														background: 'none',
-														border: 'none',
-														color: Number(editAssignee) === myInfo.id ? '#10b981' : '#3b82f6',
-														fontSize: '0.75rem',
-														cursor: 'pointer',
-														fontWeight: 500,
-														display: 'flex',
-														alignItems: 'center',
-														gap: '2px',
-														padding: 0
-													}}
-												>
-													{Number(editAssignee) === myInfo.id ? '✓ 已指派给自己' : '👤 指派给我'}
-												</button>
+												Number(editAssignee) === myInfo.id ? (
+													<span
+														style={{
+															color: 'var(--color-success)',
+															fontSize: '0.75rem',
+															fontWeight: 500,
+															display: 'inline-flex',
+															alignItems: 'center',
+															gap: '2px'
+														}}
+													>
+														✓ 已指派给自己
+													</span>
+												) : (
+													<button
+														type="button"
+														onClick={() => handleEditAssigneeChange(myInfo.id)}
+														style={{
+															background: 'none',
+															border: 'none',
+															color: 'var(--color-primary)',
+															fontSize: '0.75rem',
+															cursor: 'pointer',
+															fontWeight: 500,
+															display: 'inline-flex',
+															alignItems: 'center',
+															gap: '2px',
+															padding: 0
+														}}
+													>
+														👤 指派给我
+													</button>
+												)
 											)}
 										</div>
 										<MemberSearchSelect
 											value={editAssignee}
-											onChange={setEditAssignee}
+											onChange={handleEditAssigneeChange}
+											selectedUserHint={myInfo && Number(editAssignee) === myInfo.id ? myInfo : null}
+											placeholder="未指派（点击选择处理人）"
 											style={{ width: '100%' }}
 										/>
 									</div>

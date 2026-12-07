@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Pagination, Drawer } from '@code/common';
 import { apiUrl } from '../config';
@@ -42,6 +42,7 @@ export interface Finding {
   assignee?: {
     id: number;
     name: string;
+    employee_id?: string;
     email?: string;
   };
   status_log?: string | any[];
@@ -162,6 +163,8 @@ export default function AuditingWorkspace({
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [submitting, setSubmitting] = useState(false);
   const [aiFixURL, setAIFixURL] = useState<string | null>(null);
+  const assigneeTouchedRef = useRef(false);
+  const defaultAssigneeFindingIdRef = useRef<number | null>(null);
   const isAIFixMode = governanceMode !== 'entity_assessment' && workspaceType !== 'ut';
 
   // Resolved Task Report ID for synthesis JSON download
@@ -181,10 +184,33 @@ export default function AuditingWorkspace({
   }, [isOpen]);
 
   useEffect(() => {
-    if (currentUser?.id && editingFinding && !workflowAssignee && !editingFinding.assignee_id) {
+    if (
+      currentUser?.id &&
+      editingFinding &&
+      !editingFinding.assignee_id &&
+      !assigneeTouchedRef.current &&
+      defaultAssigneeFindingIdRef.current !== editingFinding.id
+    ) {
+      defaultAssigneeFindingIdRef.current = editingFinding.id;
       setWorkflowAssignee(currentUser.id);
     }
-  }, [currentUser?.id, editingFinding, workflowAssignee]);
+  }, [currentUser?.id, editingFinding]);
+
+  const handleAssigneeChange = (memberId: number | '') => {
+    assigneeTouchedRef.current = true;
+    setWorkflowAssignee(memberId);
+  };
+
+  const selectedAssigneeHint = React.useMemo(() => {
+    if (!workflowAssignee) return null;
+    if (editingFinding?.assignee && editingFinding.assignee.id === Number(workflowAssignee)) {
+      return editingFinding.assignee;
+    }
+    if (currentUser?.id && currentUser.id === Number(workflowAssignee)) {
+      return currentUser;
+    }
+    return null;
+  }, [workflowAssignee, editingFinding?.assignee, currentUser]);
 
   useEffect(() => {
     if (!isOpen || !isAIFixMode) {
@@ -388,9 +414,19 @@ export default function AuditingWorkspace({
 
   // Open finding details workflow
   const startWorkflow = (finding: Finding, syncUrl = true) => {
+    assigneeTouchedRef.current = false;
     setEditingFinding(finding);
     setWorkflowStatus(finding.status || 'open');
-    setWorkflowAssignee(finding.assignee_id || currentUser?.id || '');
+    if (finding.assignee_id) {
+      defaultAssigneeFindingIdRef.current = finding.id;
+      setWorkflowAssignee(finding.assignee_id);
+    } else if (currentUser?.id) {
+      defaultAssigneeFindingIdRef.current = finding.id;
+      setWorkflowAssignee(currentUser.id);
+    } else {
+      defaultAssigneeFindingIdRef.current = null;
+      setWorkflowAssignee('');
+    }
     setWorkflowComment('');
 
     if (syncUrl && finding.id) {
@@ -431,6 +467,8 @@ export default function AuditingWorkspace({
         fetchWorkspaceFindings(repoId, workspacePage, wsSeverity, wsStatus, wsCategory, wsKeyword);
         
         // Keep active panel open with updated finding data
+        assigneeTouchedRef.current = true;
+        defaultAssigneeFindingIdRef.current = updatedFinding.id;
         setEditingFinding(updatedFinding);
         setWorkflowStatus(updatedFinding.status || 'open');
         setWorkflowAssignee(updatedFinding.assignee_id || '');
@@ -974,31 +1012,48 @@ export default function AuditingWorkspace({
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
-                        <label style={{ fontSize: '0.8rem', color: '#64748b', textAlign: 'left' }}>处理人/领受人</label>
+                        <label style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)', textAlign: 'left' }}>处理人/领受人</label>
                         {currentUser && (
-                          <button
-                            type="button"
-                            onClick={() => setWorkflowAssignee(currentUser.id)}
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              color: workflowAssignee === currentUser.id ? '#10b981' : '#3b82f6',
-                              fontSize: '0.75rem',
-                              cursor: 'pointer',
-                              fontWeight: 500,
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '2px',
-                              padding: 0
-                            }}
-                          >
-                            {workflowAssignee === currentUser.id ? '✓ 已指派给自己' : '👤 指派给我'}
-                          </button>
+                          workflowAssignee === currentUser.id ? (
+                            <span
+                              style={{
+                                color: 'var(--color-success)',
+                                fontSize: '0.75rem',
+                                fontWeight: 500,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '2px',
+                              }}
+                            >
+                              ✓ 已指派给自己
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleAssigneeChange(currentUser.id)}
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                color: 'var(--color-primary)',
+                                fontSize: '0.75rem',
+                                cursor: 'pointer',
+                                fontWeight: 500,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '2px',
+                                padding: 0,
+                              }}
+                            >
+                              👤 指派给我
+                            </button>
+                          )
                         )}
                       </div>
-                      <MemberSearchSelect 
+                      <MemberSearchSelect
                         value={workflowAssignee}
-                        onChange={(memberId) => setWorkflowAssignee(memberId)}
+                        onChange={(memberId) => handleAssigneeChange(memberId)}
+                        selectedUserHint={selectedAssigneeHint}
+                        placeholder="未指派（点击选择处理人）"
                         style={{ width: '100%' }}
                       />
                     </div>
