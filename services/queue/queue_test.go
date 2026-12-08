@@ -108,6 +108,9 @@ func TestEnqueueResumeTaskRejectsTerminalReport(t *testing.T) {
 		t.Skip("Database not available, skipping DB test")
 		return
 	}
+	oldDB := models.DB
+	models.DB = db
+	t.Cleanup(func() { models.DB = oldDB })
 
 	repo := models.Repository{Name: "terminal-resume-repo", URL: "https://example.com/terminal.git", IsActive: true}
 	if err := db.Create(&repo).Error; err != nil {
@@ -147,7 +150,7 @@ func TestEnqueueResumeTaskRejectsTerminalReport(t *testing.T) {
 
 func TestEnqueueTaskRejectsActiveReportConcurrently(t *testing.T) {
 	db := testdb.SetupIsolatedDB(t, "shield_queue_enqueue_concurrency",
-		&models.Repository{}, &models.TaskType{}, &models.TaskReport{}, &models.TaskExecutionLog{},
+		&models.Repository{}, &models.TaskType{}, &models.TaskTypeRevision{}, &models.TaskReport{}, &models.TaskExecutionLog{},
 	)
 	if db == nil {
 		t.Skip("Database not available, skipping DB test")
@@ -375,7 +378,9 @@ func TestQueue_ResumeTaskFlow(t *testing.T) {
 		return
 	}
 
+	oldDB := models.DB
 	models.DB = db
+	t.Cleanup(func() { models.DB = oldDB })
 
 	// 准备测试数据（唯一名称避免重复运行冲突）
 	repo := models.Repository{
@@ -400,7 +405,7 @@ func TestQueue_ResumeTaskFlow(t *testing.T) {
 	report := models.TaskReport{
 		RepoID:      repo.ID,
 		TaskTypeID:  taskType.ID,
-		Status:      models.StatusAnalyzing,
+		Status:      models.StatusQueued,
 		CloneStatus: models.StatusSuccess,
 	}
 	if err := db.Create(&report).Error; err != nil {
