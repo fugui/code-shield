@@ -151,8 +151,12 @@ func TestCategoryRegressionBackendExecutorValidation(t *testing.T) {
 	if db == nil {
 		t.Skip("Database not available, skipping DB test")
 	}
+	oldDB := models.DB
+	models.DB = db
+	t.Cleanup(func() { models.DB = oldDB })
 	taxonomy := models.CategoryTaxonomy{SchemaVersion: 3, Categories: []models.CategoryDefinition{{
 		Code: "CODE_A", Label: "A", Definition: "A", DecisionRules: []string{"rule"},
+		PositiveHints: []string{"positive hint"}, NegativeHints: []string{"negative hint"},
 		Status: "active", Priority: 1,
 	}}}
 	taxonomyRaw, err := json.Marshal(taxonomy)
