@@ -329,7 +329,11 @@ func TestUpdateDynamicCampaignFindingOperator(t *testing.T) {
 	_ = db.Create(&repo).Error
 	defer db.Delete(&models.Repository{}, repo.ID)
 
-	taskType := models.TaskType{Name: "test-op-type-" + time.Now().Format("150405.000000"), DisplayName: "测试操作人扫描"}
+	taskType := models.TaskType{
+		Name:           "test-op-type-" + time.Now().Format("150405.000000"),
+		DisplayName:    "测试操作人扫描",
+		GovernanceMode: models.GovernanceModeEntityAssessment,
+	}
 	_ = db.Create(&taskType).Error
 	defer db.Delete(&models.TaskType{}, taskType.ID)
 
