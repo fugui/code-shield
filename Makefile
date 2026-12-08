@@ -13,7 +13,7 @@ COMMON_SRCS     := $(shell find $(COMMON_DIR) -type f 2>/dev/null)
 FRONTEND_SRCS   := $(shell find $(FRONTEND_DIR) -type f -not -path "*/node_modules/*" -not -path "*/dist/*" 2>/dev/null) $(COMMON_SRCS)
 BACKEND_SRCS    := $(shell find . -type f \( -name "*.go" -o -name "go.mod" -o -name "go.sum" \) -not -path "*/$(FRONTEND_DIR)/*" -not -path "*/.git/*")
 
-.PHONY: all build install frontend backend clean run test lint lint-arch
+.PHONY: all build install frontend backend clean clean-bin run test test-db-gc lint lint-arch
 
 # 默认运行目标
 all: build
@@ -45,6 +45,14 @@ $(BINARY): $(BACKEND_SRCS) $(DIST_DIR)
 # 清理构建产物
 clean:
 	rm -rf $(DIST_DIR) $(BINARY)
+
+# 仅清理后端二进制（保留 frontend/dist 供增量复用）
+clean-bin:
+	rm -f $(BINARY)
+
+# 清理异常中断残留的孤儿测试库（code_test_*）
+test-db-gc:
+	@bash ../code-common/scripts/test-db-gc.sh
 
 # 运行单元测试
 test:
