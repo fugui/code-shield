@@ -210,7 +210,7 @@ func projectWorkbenchPayload(db *gorm.DB, defectIDs []uint, items []WorkbenchIte
 	}
 	repos := make([]models.Repository, 0)
 	if len(repoIDs) > 0 {
-		if err := db.Select("id, name, url").Where("id IN ?", repoIDs).Find(&repos).Error; err != nil {
+		if err := db.Select("id, name, url, http_url").Where("id IN ?", repoIDs).Find(&repos).Error; err != nil {
 			return fmt.Errorf("load workbench repositories: %w", err)
 		}
 	}

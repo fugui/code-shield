@@ -573,7 +573,7 @@ func campaignFindings(db *gorm.DB, defects []models.Defect) ([]CampaignFinding, 
 	}
 	repos := make([]models.Repository, 0)
 	if len(repoIDs) > 0 {
-		if err := db.Select("id, name, url, branch").Where("id IN ?", repoIDs).Find(&repos).Error; err != nil {
+		if err := db.Select("id, name, url, http_url, branch").Where("id IN ?", repoIDs).Find(&repos).Error; err != nil {
 			return nil, fmt.Errorf("load campaign repositories: %w", err)
 		}
 	}
