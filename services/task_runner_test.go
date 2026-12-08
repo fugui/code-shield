@@ -149,7 +149,7 @@ func TestTaskRunnerEarlyFailureLogging(t *testing.T) {
 		DepartmentID: &dept.ID,
 		OwnerID:      user.ID,
 		Name:         "test-early-fail-repo-" + ts,
-		URL:          "https://invalid-url-for-test.git",
+		URL:          "http://127.0.0.1:1/org/invalid-repo-for-test.git",
 	}
 	if err := models.DB.Create(&repo).Error; err != nil {
 		t.Fatalf("failed to create repo: %v", err)
@@ -159,19 +159,19 @@ func TestTaskRunnerEarlyFailureLogging(t *testing.T) {
 	taskType := models.TaskType{
 		Name:        "code_review_early_fail_" + ts,
 		DisplayName: "代码检视",
-		EngineMode:  "single",
+		EngineMode:  "debate_full",
 	}
 	if err := models.DB.Create(&taskType).Error; err != nil {
 		t.Fatalf("failed to create task type: %v", err)
 	}
 	defer models.DB.Delete(&models.TaskType{}, taskType.ID)
 
-	scanProfileRaw, snapshotRaw := testExecutionSnapshot(t, "single")
+	scanProfileRaw, snapshotRaw := testExecutionSnapshot(t, "debate_full")
 	report := models.TaskReport{
 		RepoID:                 repo.ID,
 		TaskTypeID:             taskType.ID,
 		Status:                 "running",
-		EngineMode:             "single",
+		EngineMode:             "debate_full",
 		ScanProfile:            datatypes.JSON(scanProfileRaw),
 		ScanProfileHash:        profile.Hash(profile.ScanProfile{Version: 1, Name: profile.NameFullReview}),
 		PromptContentHash:      "prompt-hash",
