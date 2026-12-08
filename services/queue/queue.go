@@ -251,6 +251,29 @@ func ResizeWorkerPool(workers int) {
 	}
 }
 
+// StopWorkerPool 彻底停止并等待全部后台 Worker 退出，供测试清理及服务优雅关闭使用。
+func StopWorkerPool() {
+	workerCountLock.Lock()
+	workerCount = 0
+	stops := make([]chan struct{}, 0, len(workerStops))
+	for id, stop := range workerStops {
+		delete(workerStops, id)
+		stops = append(stops, stop)
+	}
+	dones := make([]chan struct{}, 0, len(workerDones))
+	for _, done := range workerDones {
+		dones = append(dones, done)
+	}
+	workerCountLock.Unlock()
+
+	for _, stop := range stops {
+		close(stop)
+	}
+	for _, done := range dones {
+		<-done
+	}
+}
+
 // workerPoolSize 返回当前目标 Worker 数
 func workerPoolSize() int {
 	workerCountLock.RLock()

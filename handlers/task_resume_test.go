@@ -9,6 +9,7 @@ import (
 
 	"code-common/backend/testdb"
 	"code-shield/models"
+	"code-shield/services"
 
 	"github.com/gin-gonic/gin"
 )
@@ -16,6 +17,7 @@ import (
 func setupTerminalResumeTest(t *testing.T, testName string) (*gin.Engine, models.Repository, models.TaskType) {
 	t.Helper()
 
+	services.StopWorkerPool()
 	gin.SetMode(gin.TestMode)
 	db := testdb.SetupIsolatedDB(t, testName,
 		&models.Repository{},

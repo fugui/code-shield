@@ -42,7 +42,7 @@ func setupConfigRuntimeTest(t *testing.T) *gorm.DB {
 	originalAppConfig := models.AppConfig
 	originalDispatcher := services.Dispatcher
 	t.Cleanup(func() {
-		services.ResizeWorkerPool(0)
+		services.StopWorkerPool()
 		_ = commonAudit.Close(context.Background())
 		models.DB = originalDB
 		models.AppConfig = originalAppConfig

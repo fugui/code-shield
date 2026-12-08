@@ -697,6 +697,11 @@ func ResizeWorkerPool(workers int) {
 	queue.ResizeWorkerPool(workers)
 }
 
+// StopWorkerPool 彻底停止并等待全部后台 Worker 退出，委托至 queue 子包
+func StopWorkerPool() {
+	queue.StopWorkerPool()
+}
+
 // WorkerPoolSize 返回当前目标任务 Worker 数，委托至 queue 子包
 func WorkerPoolSize() int {
 	return queue.WorkerPoolSize()
