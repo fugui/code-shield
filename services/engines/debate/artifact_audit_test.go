@@ -305,8 +305,8 @@ func TestHunterArtifactRepairAuditLocalRepair(t *testing.T) {
 
 func TestHunterArtifactRepairAuditLLMRepairSuccess(t *testing.T) {
 	inv := &hunterAuditInvoker{
-		initial: `{}`,
-		repair:  `{"schema":"` + CandidatesArtifactSchemaV1 + `","candidates":[]}`,
+		initial: `{"candidates":[{"additional_line_ranges":["invalid-range"],"candidate_id":"H-001","category":"测试分类","code_snippet":"x","file_path":"src/a.cpp","line_range":"1-2","scope_symbol":"A","title":"valid","trigger_condition":"x","trigger_line":"x"}],"schema":"` + CandidatesArtifactSchemaV1 + `"}`,
+		repair:  `{"schema":"` + CandidatesArtifactSchemaV1 + `","candidates":[{"candidate_id":"H-001","file_path":"src/a.cpp","line_range":"1-2","trigger_line":"x","scope_symbol":"A","category":"测试分类","title":"valid","code_snippet":"x","trigger_condition":"x"}]}`,
 	}
 	configureHunterAudit(t, inv)
 	_ = runHunterAuditStage(t, "audit-llm", "hunter.json", false)
@@ -332,7 +332,7 @@ func TestHunterArtifactRepairAuditLLMFailure(t *testing.T) {
 
 func TestHunterArtifactRepairAuditDriftRejected(t *testing.T) {
 	inv := &hunterAuditInvoker{
-		initial: `{"schema":"` + CandidatesArtifactSchemaV1 + `","candidates":[{"candidate_id":"H-001","file_path":"src/a.cpp","line_range":"1-2","trigger_line":"x","scope_symbol":"A","category":"测试分类","title":"valid","code_snippet":"x","trigger_condition":"x"}]}`,
+		initial: `{"candidates":[{"additional_line_ranges":["invalid-range"],"candidate_id":"H-001","category":"测试分类","code_snippet":"x","file_path":"src/a.cpp","line_range":"1-2","scope_symbol":"A","title":"valid","trigger_condition":"x","trigger_line":"x"}],"schema":"` + CandidatesArtifactSchemaV1 + `"}`,
 		repair:  `{"schema":"` + CandidatesArtifactSchemaV1 + `","candidates":[{"candidate_id":"H-001","file_path":"src/changed.cpp","line_range":"1-2","trigger_line":"x","scope_symbol":"A","category":"测试分类","title":"valid","code_snippet":"x","trigger_condition":"x"}]}`,
 	}
 	configureHunterAudit(t, inv)

@@ -273,7 +273,7 @@ func TestConsumePluginArtifactPersistsDriftedAttempt(t *testing.T) {
 	drifted := `{"schema":"code-shield.unit-assessments.v2","assessments":[{"unit_ref":"u001","outcome":"defect","summary":"changed-one"},{"unit_ref":"u002","outcome":"defect","summary":"changed-two"}]}`
 	repairInvoker := &scriptedRepairInvoker{response: drifted}
 	db, engineCtx, session, registration, contract := setupAuditTest(t, repairInvoker)
-	raw := `{"schema":"code-shield.unit-assessments.v2","assessments":[{"unit_ref":"u001","outcome":"pass","summary":"one"},{"unit_ref":"u002","outcome":"pass","summary":"two"}]}`
+	raw := `{"schema":"legacy","assessments":[{"unit_ref":"u001","outcome":"pass","summary":"one"},{"unit_ref":"u002","outcome":"pass","summary":"two"}]}`
 	_, _, _, err := (&DebateEngine{}).consumePluginArtifact(
 		engineCtx, chunker.SemanticBundle{Name: "audit-bundle"}, raw, 0, &session, registration, contract,
 		assessment.ArtifactPipelineObservation{Driver: "native", ResourceID: "resource-1", ResponseFormatMode: "off"},
