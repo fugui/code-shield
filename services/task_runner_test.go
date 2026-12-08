@@ -604,7 +604,7 @@ func TestCampaignHooks(t *testing.T) {
 		Name:           "cjson_scan_" + uniqueSuffix,
 		DisplayName:    "cJSON内存泄露",
 		IsCampaign:     true,
-		GovernanceMode: models.GovernanceModeFullLedger,
+		GovernanceMode: models.GovernanceModeEntityAssessment,
 	}
 	models.DB.Create(&taskType)
 	defer models.DB.Delete(&models.TaskType{}, taskType.ID)
@@ -677,7 +677,7 @@ func TestCampaignHooks(t *testing.T) {
 	finding1Updated := models.AnalysisFinding{
 		FilePath:    "src/main.c",
 		LineNumber:  "55-63",
-		Title:       "cJSON Memory Leak in parse_config (Updated)",
+		Title:       "cJSON Memory Leak in parse_config",
 		Detail:      "cJSON object leak",
 		CodeSnippet: "cJSON *json = cJSON_Parse(data);\nif (!json) return;",
 		Severity:    "严重",
@@ -1228,7 +1228,7 @@ func TestHandleGenericCampaignHook_LongTitle(t *testing.T) {
 		Name:           "coredump_scan_" + uniqueSuffix,
 		DisplayName:    "Coredump风险",
 		IsCampaign:     true,
-		GovernanceMode: models.GovernanceModeFullLedger,
+		GovernanceMode: models.GovernanceModeEntityAssessment,
 	}
 	models.DB.Create(&taskType)
 	defer models.DB.Delete(&models.TaskType{}, taskType.ID)
@@ -1322,7 +1322,7 @@ func TestHandleGenericCampaignHook_PartialFailureTolerance(t *testing.T) {
 		Name:           "tolerance_scan_" + uniqueSuffix,
 		DisplayName:    "容错测试专项",
 		IsCampaign:     true,
-		GovernanceMode: models.GovernanceModeFullLedger,
+		GovernanceMode: models.GovernanceModeEntityAssessment,
 	}
 	models.DB.Create(&taskType)
 	defer models.DB.Delete(&models.TaskType{}, taskType.ID)
