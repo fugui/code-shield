@@ -2,6 +2,9 @@ package changereview
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -9,7 +12,6 @@ import (
 	"code-shield/services/coverage"
 	"code-shield/services/engines"
 	"code-shield/services/engines/assessment"
-	"path/filepath"
 )
 
 func TestBuildPromptPrefersAnalysisPromptContent(t *testing.T) {
@@ -259,5 +261,49 @@ func TestMapFindingsPopulatesCodeSnippet(t *testing.T) {
 	}
 	if findings[0].CodeSnippet != snippet {
 		t.Fatalf("CodeSnippet = %q, want %q", findings[0].CodeSnippet, snippet)
+	}
+}
+
+func TestMapFindingsEvidenceFallbackAndBounds(t *testing.T) {
+	tempDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tempDir, "src"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	lines := make([]string, 30)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("line %02d: hunk", i+1)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir, "src", "a.cpp"), []byte(strings.Join(lines, "\n")), 0644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := assessment.AssessmentContext{
+		EngineContext: &engines.EngineContext{CodesPath: tempDir},
+	}
+
+	result := assessment.AssessmentResult{Valid: []assessment.UnitAssessment{
+		{
+			UnitRef:       "u001",
+			PrimaryUnitID: "src/a.cpp#h1",
+			Outcome:       assessment.OutcomeDefect,
+			Summary:       "regression",
+			Issues: []assessment.AssessmentIssue{
+				{
+					Category: "内存安全",
+					Severity: "严重",
+					Detail:   "out of bounds line",
+					Evidence: map[string]any{"line_start": 300},
+				},
+			},
+		},
+	}}
+	findings, err := Profile{}.MapFindings(ctx, testBundle(), result)
+	if err != nil {
+		t.Fatalf("MapFindings() error = %v", err)
+	}
+	if len(findings) != 1 || findings[0].LineNumber != "12-18" {
+		t.Fatalf("unexpected findings: %+v", findings)
+	}
+	if !strings.Contains(findings[0].CodeSnippet, "line 12: hunk") {
+		t.Fatalf("CodeSnippet = %q, expected fallback to hunk range 12-18", findings[0].CodeSnippet)
 	}
 }

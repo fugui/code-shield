@@ -2,6 +2,7 @@ package occurrencereview
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -284,9 +285,161 @@ func TestMapFindingsExtractsOccurrenceSnippet(t *testing.T) {
 	if findings[0].LineNumber != "2" {
 		t.Fatalf("LineNumber = %q, want 2", findings[0].LineNumber)
 	}
-	if findings[0].CodeSnippet != "char *json = cJSON_Parse(data);" {
-		t.Fatalf("CodeSnippet = %q", findings[0].CodeSnippet)
+	want := "void parse(void) {\n  char *json = cJSON_Parse(data);\n}"
+	if findings[0].CodeSnippet != want {
+		t.Fatalf("CodeSnippet = %q, want %q", findings[0].CodeSnippet, want)
 	}
+}
+
+func TestMapFindingsPrioritizesEvidenceLinesAndFallbacks(t *testing.T) {
+	codesPath := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(codesPath, "src"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	lines := make([]string, 40)
+	for i := range lines {
+		lines[i] = fmt.Sprintf(`"line_%02d": "value_%02d",`, i+1, i+1)
+	}
+	if err := os.WriteFile(filepath.Join(codesPath, "src", "events.json"), []byte(strings.Join(lines, "\n")+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := assessment.AssessmentContext{
+		EngineContext: &engines.EngineContext{CodesPath: codesPath},
+	}
+	bundle := assessment.Bundle{
+		ID: "occurrence-ev",
+		Units: []coverage.PlanUnit{{
+			ID:          "sha256:anchor",
+			Kind:        coverage.PlanUnitKeywordOccurrence,
+			Path:        "src/events.json",
+			StartLine:   20,
+			EndLine:     20,
+			DisplayName: "CodeString @ src/events.json:20",
+		}},
+	}
+
+	t.Run("issue evidence single line below anchor without line_end", func(t *testing.T) {
+		result := assessment.AssessmentResult{Valid: []assessment.UnitAssessment{{
+			UnitRef:       "u001",
+			PrimaryUnitID: "sha256:anchor",
+			Outcome:       assessment.OutcomeDefect,
+			Issues: []assessment.AssessmentIssue{{
+				Category: "字段违规",
+				Severity: "严重",
+				Detail:   "bad field at line 32",
+				Evidence: map[string]any{"line_start": 32},
+			}},
+		}}}
+		findings, err := Profile{}.MapFindings(ctx, bundle, result)
+		if err != nil {
+			t.Fatalf("MapFindings() error = %v", err)
+		}
+		if len(findings) != 1 || findings[0].LineNumber != "32" {
+			t.Fatalf("unexpected findings: %+v", findings)
+		}
+		if !strings.Contains(findings[0].CodeSnippet, `"line_32": "value_32"`) {
+			t.Fatalf("CodeSnippet = %q, expected line 32", findings[0].CodeSnippet)
+		}
+		if strings.Contains(findings[0].CodeSnippet, `"line_20"`) {
+			t.Fatalf("CodeSnippet = %q, should center around 32 not anchor 20", findings[0].CodeSnippet)
+		}
+	})
+
+	t.Run("issue evidence single line above anchor without line_end", func(t *testing.T) {
+		result := assessment.AssessmentResult{Valid: []assessment.UnitAssessment{{
+			UnitRef:       "u001",
+			PrimaryUnitID: "sha256:anchor",
+			Outcome:       assessment.OutcomeDefect,
+			Issues: []assessment.AssessmentIssue{{
+				Category: "字段违规",
+				Severity: "严重",
+				Detail:   "bad field at line 8",
+				Evidence: map[string]any{"line_start": 8},
+			}},
+		}}}
+		findings, err := Profile{}.MapFindings(ctx, bundle, result)
+		if err != nil {
+			t.Fatalf("MapFindings() error = %v", err)
+		}
+		if findings[0].LineNumber != "8" {
+			t.Fatalf("LineNumber = %q, want 8", findings[0].LineNumber)
+		}
+		if !strings.Contains(findings[0].CodeSnippet, `"line_08": "value_08"`) {
+			t.Fatalf("CodeSnippet = %q, expected line 8", findings[0].CodeSnippet)
+		}
+		if strings.Contains(findings[0].CodeSnippet, `"line_20"`) {
+			t.Fatalf("CodeSnippet = %q, should not leak anchor line 20", findings[0].CodeSnippet)
+		}
+	})
+
+	t.Run("falls back to item evidence when issue evidence is empty", func(t *testing.T) {
+		result := assessment.AssessmentResult{Valid: []assessment.UnitAssessment{{
+			UnitRef:       "u001",
+			PrimaryUnitID: "sha256:anchor",
+			Outcome:       assessment.OutcomeDefect,
+			Evidence:      map[string]any{"line_start": 35, "line_end": 37},
+			Issues: []assessment.AssessmentIssue{{
+				Category: "字段违规",
+				Severity: "一般",
+				Detail:   "bad field at item evidence",
+			}},
+		}}}
+		findings, err := Profile{}.MapFindings(ctx, bundle, result)
+		if err != nil {
+			t.Fatalf("MapFindings() error = %v", err)
+		}
+		if findings[0].LineNumber != "35-37" {
+			t.Fatalf("LineNumber = %q, want 35-37", findings[0].LineNumber)
+		}
+		if !strings.Contains(findings[0].CodeSnippet, `"line_35": "value_35"`) ||
+			!strings.Contains(findings[0].CodeSnippet, `"line_37": "value_37"`) {
+			t.Fatalf("CodeSnippet = %q, expected lines 35-37", findings[0].CodeSnippet)
+		}
+	})
+
+	t.Run("out of bounds evidence falls back to anchor unit", func(t *testing.T) {
+		result := assessment.AssessmentResult{Valid: []assessment.UnitAssessment{{
+			UnitRef:       "u001",
+			PrimaryUnitID: "sha256:anchor",
+			Outcome:       assessment.OutcomeDefect,
+			Issues: []assessment.AssessmentIssue{{
+				Category: "字段违规",
+				Severity: "一般",
+				Detail:   "hallucinated line",
+				Evidence: map[string]any{"line_start": 999, "line_end": 1005},
+			}},
+		}}}
+		findings, err := Profile{}.MapFindings(ctx, bundle, result)
+		if err != nil {
+			t.Fatalf("MapFindings() error = %v", err)
+		}
+		if findings[0].LineNumber != "20" {
+			t.Fatalf("LineNumber = %q, want anchor 20", findings[0].LineNumber)
+		}
+		if !strings.Contains(findings[0].CodeSnippet, `"line_20": "value_20"`) {
+			t.Fatalf("CodeSnippet = %q, expected anchor line 20", findings[0].CodeSnippet)
+		}
+	})
+
+	t.Run("needs_human populates anchor snippet", func(t *testing.T) {
+		result := assessment.AssessmentResult{Valid: []assessment.UnitAssessment{{
+			UnitRef:       "u001",
+			PrimaryUnitID: "sha256:anchor",
+			Outcome:       assessment.OutcomeNeedsHuman,
+			Reason:        "ambiguous event payload",
+		}}}
+		findings, err := Profile{}.MapFindings(ctx, bundle, result)
+		if err != nil {
+			t.Fatalf("MapFindings() error = %v", err)
+		}
+		if findings[0].LineNumber != "20" {
+			t.Fatalf("LineNumber = %q, want 20", findings[0].LineNumber)
+		}
+		if !strings.Contains(findings[0].CodeSnippet, `"line_20": "value_20"`) {
+			t.Fatalf("CodeSnippet = %q, expected anchor line 20 for needs_human", findings[0].CodeSnippet)
+		}
+	})
 }
 
 func isJSONStatus(raw []byte, status string) bool {

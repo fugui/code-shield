@@ -318,3 +318,74 @@ func TestBuildPromptSanitizesDomainRules(t *testing.T) {
 		t.Errorf("expected domain rule content to be retained:\n%s", domainSection)
 	}
 }
+
+func TestMapFindingsPrioritizesEvidenceAndFallbacksOnBounds(t *testing.T) {
+	tempDir := t.TempDir()
+	sourceDir := filepath.Join(tempDir, "tests")
+	if err := os.MkdirAll(sourceDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	lines := make([]string, 100)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("line %d: code", i+1)
+	}
+	if err := os.WriteFile(filepath.Join(sourceDir, "b_test.cpp"), []byte(strings.Join(lines, "\n")), 0644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := assessment.AssessmentContext{
+		EngineContext: &engines.EngineContext{CodesPath: tempDir},
+	}
+
+	result := assessment.AssessmentResult{Valid: []assessment.UnitAssessment{
+		{
+			UnitRef:       "u002",
+			PrimaryUnitID: "sha256:two",
+			Outcome:       assessment.OutcomeDefect,
+			Issues: []assessment.AssessmentIssue{
+				{
+					Category: "断言有效性-空测试",
+					Severity: "严重",
+					Detail:   "evidence line",
+					Evidence: map[string]any{"line_start": 70},
+				},
+			},
+		},
+	}}
+	findings, err := Profile{}.MapFindings(ctx, testBundle(), result)
+	if err != nil {
+		t.Fatalf("MapFindings() error = %v", err)
+	}
+	if len(findings) != 1 || findings[0].LineNumber != "70" {
+		t.Fatalf("unexpected findings: %+v", findings)
+	}
+	if !strings.Contains(findings[0].CodeSnippet, "line 70: code") {
+		t.Fatalf("CodeSnippet = %q, expected line 70", findings[0].CodeSnippet)
+	}
+
+	// 越界 evidence 回退至 unit [64, 82]
+	outOfBounds := assessment.AssessmentResult{Valid: []assessment.UnitAssessment{
+		{
+			UnitRef:       "u002",
+			PrimaryUnitID: "sha256:two",
+			Outcome:       assessment.OutcomeDefect,
+			Issues: []assessment.AssessmentIssue{
+				{
+					Category: "断言有效性-空测试",
+					Severity: "严重",
+					Detail:   "bad line",
+					Evidence: map[string]any{"line_start": 500},
+				},
+			},
+		},
+	}}
+	fallbackFindings, err := Profile{}.MapFindings(ctx, testBundle(), outOfBounds)
+	if err != nil {
+		t.Fatalf("MapFindings() error = %v", err)
+	}
+	if fallbackFindings[0].LineNumber != "64-82" {
+		t.Fatalf("LineNumber = %q, want 64-82", fallbackFindings[0].LineNumber)
+	}
+	if !strings.Contains(fallbackFindings[0].CodeSnippet, "line 64: code") {
+		t.Fatalf("CodeSnippet = %q, expected fallback to unit range", fallbackFindings[0].CodeSnippet)
+	}
+}
