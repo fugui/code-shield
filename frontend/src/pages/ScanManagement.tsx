@@ -817,7 +817,7 @@ function ScanManagement() {
                 <select
                   value={gapTaskTypeId}
                   onChange={e => setGapTaskTypeId(e.target.value)}
-                  style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', fontSize: '0.875rem', height: '40px' }}
+                  style={{ width: '100%', padding: '0 0.65rem', borderRadius: '6px', fontSize: '0.875rem', lineHeight: 1.4, boxSizing: 'border-box', height: '40px' }}
                 >
                   <option value="">请选择任务类型...</option>
                   {taskTypes.map(tt => (
@@ -831,7 +831,7 @@ function ScanManagement() {
                 <select
                   value={gapDays}
                   onChange={e => setGapDays(Number(e.target.value))}
-                  style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', fontSize: '0.875rem', height: '40px' }}
+                  style={{ width: '100%', padding: '0 0.65rem', borderRadius: '6px', fontSize: '0.875rem', lineHeight: 1.4, boxSizing: 'border-box', height: '40px' }}
                 >
                   <option value={7}>过去 7 天内未扫描 (一周)</option>
                   <option value={3}>过去 3 天内未扫描</option>
@@ -849,7 +849,7 @@ function ScanManagement() {
                     setGapProductId(e.target.value);
                     setGapSubsystemId('');
                   }}
-                  style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', fontSize: '0.875rem', height: '40px' }}
+                  style={{ width: '100%', padding: '0 0.65rem', borderRadius: '6px', fontSize: '0.875rem', lineHeight: 1.4, boxSizing: 'border-box', height: '40px' }}
                 >
                   <option value="">全部产品/系统</option>
                   {archProducts.map(prod => (
@@ -864,7 +864,7 @@ function ScanManagement() {
                   <select
                     value={gapSubsystemId}
                     onChange={e => setGapSubsystemId(e.target.value)}
-                    style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', fontSize: '0.875rem', height: '40px' }}
+                    style={{ width: '100%', padding: '0 0.65rem', borderRadius: '6px', fontSize: '0.875rem', lineHeight: 1.4, boxSizing: 'border-box', height: '40px' }}
                   >
                     <option value="">全部子系统</option>
                     {gapSubsystems.map(sub => {
@@ -879,7 +879,7 @@ function ScanManagement() {
                   <select
                     value={gapServiceGroup}
                     onChange={e => setGapServiceGroup(e.target.value)}
-                    style={{ width: '100%', padding: '0.55rem', borderRadius: '6px', fontSize: '0.875rem', height: '40px' }}
+                    style={{ width: '100%', padding: '0 0.65rem', borderRadius: '6px', fontSize: '0.875rem', lineHeight: 1.4, boxSizing: 'border-box', height: '40px' }}
                   >
                     <option value="">全部子系统</option>
                     {subsystems.map(sub => (

@@ -550,11 +550,12 @@
 .report-viewer-container .filter-status-select {
   /* 宿主微前端 (code-pipeline 等) 会以高特异性重置 drawer 内表单控件，这里用 !important 锁定 */
   height: 40px !important;
-  padding: 0.45rem 1.15rem !important;
+  padding: 0 0.85rem !important;
   border-radius: 8px !important;
   border: 1px solid #cbd5e1 !important;
   background: #ffffff !important;
   font-size: 0.88rem !important;
+  line-height: 1.4 !important;
   color: #0f172a !important;
   outline: none !important;
   cursor: pointer !important;

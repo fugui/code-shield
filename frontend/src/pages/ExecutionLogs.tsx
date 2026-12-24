@@ -351,11 +351,13 @@ function ExecutionLogs({ embedded = false }: ExecutionLogsProps) {
               value={statusGroup}
               onChange={e => updateParams({ status_group: e.target.value, page: 1 })}
               style={{
-                padding: '0.35rem 0.5rem',
+                padding: '0 0.5rem',
                 borderRadius: '6px',
                 border: '1px solid var(--color-border-primary, #e2e8f0)',
                 outline: 'none',
                 fontSize: '0.875rem',
+                lineHeight: 1.35,
+                boxSizing: 'border-box',
                 background: 'var(--color-bg-input, #ffffff)',
                 color: 'var(--color-text-primary, #0f172a)',
                 cursor: 'pointer',

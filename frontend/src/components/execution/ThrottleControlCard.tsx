@@ -272,11 +272,13 @@ export const ThrottleControlCard: React.FC<ThrottleControlCardProps> = ({
                   setSelectedScale(val === 'adaptive' ? 'adaptive' : parseFloat(val));
                 }}
                 style={{
-                  padding: '0.35rem 0.5rem',
+                  padding: '0 0.5rem',
                   borderRadius: '6px',
                   border: '1px solid var(--color-border-primary, var(--border-color, #e2e8f0))',
                   outline: 'none',
                   fontSize: '0.875rem',
+                  lineHeight: 1.35,
+                  boxSizing: 'border-box',
                   background: 'var(--color-bg-input, var(--bg-color, #ffffff))',
                   color: 'var(--color-text-primary, var(--text-color, #0f172a))',
                   cursor: 'pointer',
@@ -301,11 +303,13 @@ export const ThrottleControlCard: React.FC<ThrottleControlCardProps> = ({
                   value={durationHours}
                   onChange={e => setDurationHours(parseFloat(e.target.value))}
                   style={{
-                    padding: '0.35rem 0.5rem',
+                    padding: '0 0.5rem',
                     borderRadius: '6px',
                     border: '1px solid var(--color-border-primary, var(--border-color, #e2e8f0))',
                     outline: 'none',
                     fontSize: '0.875rem',
+                    lineHeight: 1.35,
+                    boxSizing: 'border-box',
                     background: 'var(--color-bg-input, var(--bg-color, #ffffff))',
                     color: 'var(--color-text-primary, var(--text-color, #0f172a))',
                     cursor: 'pointer',

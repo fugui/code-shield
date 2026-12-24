@@ -83,4 +83,5 @@ lint-arch:
 		exit 1; \
 	fi
 	node ../code-common/scripts/check-overlay-guard.mjs $(FRONTEND_DIR)/src
+	node ../code-common/scripts/check-select-guard.mjs $(FRONTEND_DIR)/src
 	@echo "✅ [ArchGuard Passed] All architectural boundaries are clean and valid."
