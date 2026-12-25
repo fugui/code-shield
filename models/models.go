@@ -53,7 +53,7 @@ type Repository struct {
 	ID             uint           `gorm:"primaryKey" json:"id"`
 	DepartmentID   *uint          `gorm:"index" json:"department_id"`
 	Department     *Department    `gorm:"foreignKey:DepartmentID" json:"department,omitempty"`
-	Name           string         `gorm:"uniqueIndex;not null" json:"name"`
+	Name           string         `gorm:"index;not null" json:"name"`
 	ProjectID      string         `gorm:"default:''" json:"project_id"`
 	URL            string         `gorm:"not null" json:"url"`
 	HTTPURL        string         `gorm:"default:''" json:"http_url"`
