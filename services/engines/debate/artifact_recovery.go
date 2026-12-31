@@ -203,16 +203,12 @@ func repairHunterArtifact(
 
 	prompt := buildArtifactRepairPrompt(rawArtifact, contract, issues)
 	temperature := 0.0
-	timeoutMin := 1
-	if timeoutSeconds > 0 {
-		timeoutMin = (timeoutSeconds + 59) / 60
-	}
 	req := invoker.AIRequest{
 		ParentContext:  ctx,
 		WorkDir:        repoRoot,
 		PromptMsg:      prompt,
 		OutputPath:     outputPath,
-		TimeoutMin:     timeoutMin,
+		TimeoutSeconds: timeoutSeconds,
 		Temperature:    &temperature,
 		ResponseFormat: "json",
 		WorkContext: &invoker.LLMWorkContext{
@@ -337,8 +333,18 @@ func parseAndRecoverHunterArtifact(
 
 		repairAttempts++
 		timeoutSeconds := models.AppConfig.SchemaRepairTimeoutSeconds()
+		repairPayload := string(state.NormalizedRaw)
+		var invalidIndices []int
+		usePartialHunterRepair := false
+		if parseErr == nil && state.Output != nil && len(state.InvalidCandidates) > 0 && len(state.ValidCandidates) > 0 {
+			if partial, indices, ok := buildPartialHunterRepairPayload(state.NormalizedRaw, state.InvalidCandidates); ok {
+				repairPayload = partial
+				invalidIndices = indices
+				usePartialHunterRepair = true
+			}
+		}
 		repairedRaw, tokens, repairErr := repairHunterArtifact(
-			ctx, repoRoot, string(state.NormalizedRaw), contract, state.Issues, timeoutSeconds,
+			ctx, repoRoot, repairPayload, contract, state.Issues, timeoutSeconds,
 		)
 		repairTokens += tokens
 		if repairErr != nil {
@@ -350,6 +356,11 @@ func parseAndRecoverHunterArtifact(
 				Recoverable: false,
 			})
 			break
+		}
+		if usePartialHunterRepair {
+			if spliced, ok := spliceHunterCandidates(state.NormalizedRaw, repairedRaw, invalidIndices); ok {
+				repairedRaw = spliced
+			}
 		}
 
 		repairedState, repairedParseErr := parseHunterArtifactState(
@@ -550,6 +561,92 @@ func issueMessages(issues []ArtifactIssue) []string {
 		return []string{"no structured issue"}
 	}
 	return messages
+}
+
+func buildPartialHunterRepairPayload(normalizedRaw []byte, invalidCandidates []HunterCandidate) (string, []int, bool) {
+	if len(invalidCandidates) == 0 {
+		return "", nil, false
+	}
+	var root map[string]any
+	if err := json.Unmarshal(normalizedRaw, &root); err != nil {
+		return "", nil, false
+	}
+	rawCandidates, ok := root["candidates"].([]any)
+	if !ok || len(rawCandidates) == 0 || len(invalidCandidates) >= len(rawCandidates) {
+		return "", nil, false
+	}
+	invalidIDs := make(map[string]bool, len(invalidCandidates))
+	for _, c := range invalidCandidates {
+		if id := strings.TrimSpace(c.CandidateID); id != "" {
+			invalidIDs[id] = true
+		}
+	}
+	if len(invalidIDs) == 0 {
+		return "", nil, false
+	}
+	var subset []any
+	var indices []int
+	for i, rawCand := range rawCandidates {
+		if candMap, ok := rawCand.(map[string]any); ok {
+			if id, ok := candMap["candidate_id"].(string); ok && invalidIDs[strings.TrimSpace(id)] {
+				subset = append(subset, rawCand)
+				indices = append(indices, i)
+			}
+		}
+	}
+	if len(subset) == 0 || len(subset) >= len(rawCandidates) {
+		return "", nil, false
+	}
+	partialRoot := make(map[string]any, len(root))
+	for k, v := range root {
+		if k == "candidates" {
+			partialRoot[k] = subset
+			continue
+		}
+		partialRoot[k] = v
+	}
+	encoded, err := json.MarshalIndent(partialRoot, "", "  ")
+	if err != nil {
+		return "", nil, false
+	}
+	return string(encoded), indices, true
+}
+
+func spliceHunterCandidates(originalRaw []byte, repairedRaw string, invalidIndices []int) (string, bool) {
+	var origRoot map[string]any
+	if err := json.Unmarshal(originalRaw, &origRoot); err != nil {
+		return repairedRaw, false
+	}
+	origCandidates, ok := origRoot["candidates"].([]any)
+	if !ok {
+		return repairedRaw, false
+	}
+	var repairedRoot map[string]any
+	if err := json.Unmarshal(cleanJSONOutput([]byte(repairedRaw)), &repairedRoot); err != nil {
+		return repairedRaw, false
+	}
+	repairedCandidates, ok := repairedRoot["candidates"].([]any)
+	if !ok {
+		return repairedRaw, false
+	}
+	if len(repairedCandidates) == len(origCandidates) {
+		return repairedRaw, true
+	}
+	if len(repairedCandidates) != len(invalidIndices) {
+		return repairedRaw, false
+	}
+	for localIdx, origIdx := range invalidIndices {
+		if origIdx < 0 || origIdx >= len(origCandidates) {
+			return repairedRaw, false
+		}
+		origCandidates[origIdx] = repairedCandidates[localIdx]
+	}
+	origRoot["candidates"] = origCandidates
+	merged, err := json.Marshal(origRoot)
+	if err != nil {
+		return repairedRaw, false
+	}
+	return string(merged), true
 }
 
 func artifactRepairTimeout() time.Duration {

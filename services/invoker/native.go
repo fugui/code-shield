@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"code-shield/models"
@@ -31,9 +32,16 @@ const (
 )
 
 const (
-	defaultNativeTextMaxTokens = 32768
-	nativeUserAgent            = "CodeShield/1.0.0"
+	defaultNativeTextMaxTokens  = 32768
+	defaultNativeMaxOutputBytes = 256 * 1024
+	nativeUserAgent             = "CodeShield/1.0.0"
 )
+
+type endpointCircuitBreaker struct {
+	state               CircuitBreakerState
+	consecutiveFailures int
+	lastFailureTime     time.Time
+}
 
 // NativeInvoker 采用原生 HTTP REST API 直连 LLM 服务，无外部 OS 进程依赖
 type NativeInvoker struct {
@@ -46,6 +54,7 @@ type NativeInvoker struct {
 	lastFailureTime     time.Time
 	failureThreshold    int           // 连续失败多少次触发熔断 (默认 3)
 	recoveryTimeout     time.Duration // 熔断后冷却多久尝试半开恢复 (默认 30s)
+	endpointBreakers    map[string]*endpointCircuitBreaker
 }
 
 // NewNativeInvoker 创建 NativeInvoker 实例
@@ -67,6 +76,7 @@ func NewNativeInvoker() *NativeInvoker {
 		cbState:          StateClosed,
 		failureThreshold: 3,
 		recoveryTimeout:  30 * time.Second,
+		endpointBreakers: make(map[string]*endpointCircuitBreaker),
 	}
 }
 
@@ -75,7 +85,7 @@ func (n *NativeInvoker) Name() string {
 }
 
 func getNativeConfig() models.ComputeResourceConfig {
-	if res := models.AppConfig.LLM.FindResource("native"); res != nil {
+	if res := models.AppConfig.FindResource("native"); res != nil {
 		return *res
 	}
 	return models.ComputeResourceConfig{
@@ -143,6 +153,110 @@ func (n *NativeInvoker) recordFailure() {
 		n.cbState = StateOpen
 		log.Printf("[NativeInvoker] Circuit breaker TRIPPED to OPEN after %d consecutive failures. Future requests will temporarily fallback to CLI.\n", n.consecutiveFailures)
 	}
+}
+
+func endpointBreakerKey(ep models.ResourceEndpointConfig) string {
+	return ep.Name + "|" + ep.BaseURL
+}
+
+func (n *NativeInvoker) endpointBreakerLocked(ep models.ResourceEndpointConfig) *endpointCircuitBreaker {
+	if n.endpointBreakers == nil {
+		n.endpointBreakers = make(map[string]*endpointCircuitBreaker)
+	}
+	key := endpointBreakerKey(ep)
+	cb, ok := n.endpointBreakers[key]
+	if !ok {
+		cb = &endpointCircuitBreaker{state: StateClosed}
+		n.endpointBreakers[key] = cb
+	}
+	return cb
+}
+
+func (n *NativeInvoker) isEndpointOpen(ep models.ResourceEndpointConfig) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	cb := n.endpointBreakerLocked(ep)
+	if cb.state == StateOpen {
+		if time.Since(cb.lastFailureTime) > n.recoveryTimeout {
+			cb.state = StateHalfOpen
+			log.Printf("[NativeInvoker] Endpoint %q circuit breaker switched from OPEN to HALF-OPEN (probing...)\n", ep.Name)
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+func (n *NativeInvoker) recordEndpointSuccess(ep models.ResourceEndpointConfig) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	cb := n.endpointBreakerLocked(ep)
+	if cb.state == StateHalfOpen || cb.consecutiveFailures > 0 {
+		log.Printf("[NativeInvoker] Endpoint %q circuit breaker restored to CLOSED (consecutive failures reset from %d to 0)\n", ep.Name, cb.consecutiveFailures)
+	}
+	cb.state = StateClosed
+	cb.consecutiveFailures = 0
+}
+
+func (n *NativeInvoker) recordEndpointFailure(ep models.ResourceEndpointConfig) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	cb := n.endpointBreakerLocked(ep)
+	cb.consecutiveFailures++
+	cb.lastFailureTime = time.Now()
+	if cb.consecutiveFailures >= n.failureThreshold && cb.state != StateOpen {
+		cb.state = StateOpen
+		log.Printf("[NativeInvoker] Endpoint %q circuit breaker TRIPPED to OPEN after %d consecutive failures.\n", ep.Name, cb.consecutiveFailures)
+	}
+}
+
+func (n *NativeInvoker) pickAvailableEndpoint(candidates []models.ResourceEndpointConfig, startIdx int) (models.ResourceEndpointConfig, bool) {
+	for offset := 0; offset < len(candidates); offset++ {
+		ep := candidates[(startIdx+offset)%len(candidates)]
+		if !n.isEndpointOpen(ep) {
+			return ep, true
+		}
+	}
+	return models.ResourceEndpointConfig{}, false
+}
+
+func isNonRetryableNativeError(err error) bool {
+	if err == nil || ClassifyError(err) != ErrorClassOutputInvalid {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "stream output exceeded") ||
+		strings.Contains(msg, "reached max_tokens before completion")
+}
+
+func shouldCountFailureForCircuitBreaker(err error, activelyStreaming bool) bool {
+	if err == nil {
+		return false
+	}
+	switch ClassifyError(err) {
+	case ErrorClassCanceled, ErrorClassOutputInvalid:
+		return false
+	case ErrorClassTimeout:
+		return !activelyStreaming
+	default:
+		return true
+	}
+}
+
+func wrapBudgetContextError(lastErr, ctxErr error) error {
+	if lastErr != nil && (errors.Is(lastErr, context.DeadlineExceeded) || errors.Is(lastErr, context.Canceled)) {
+		return lastErr
+	}
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
+		return WrapClassifiedError(ErrorClassTimeout, context.DeadlineExceeded, "native request budget exhausted")
+	}
+	if errors.Is(ctxErr, context.Canceled) {
+		return WrapClassifiedError(ErrorClassCanceled, context.Canceled, "native request canceled")
+	}
+	return ctxErr
 }
 
 // fallbackToCLI 当 Native 引擎熔断或不可用时，平滑降级到配置中的 Thick Agent。
@@ -323,10 +437,27 @@ func (n *NativeInvoker) Invoke(req AIRequest) error {
 	var finalTokens int64
 	var streamedContent string
 	var streamSucceeded bool
+	var nonRetryableFailure bool
+	var lastStreamHealthy bool
+	var lastEndpoint models.ResourceEndpointConfig
+	var hasLastEndpoint bool
 
 	// 4. 带异构端点故障转移 (Failover) 与指数退避的重试循环
 	for attempt := 0; attempt <= maxRetries; attempt++ {
-		ep := candidates[attempt%len(candidates)]
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			lastErr = wrapBudgetContextError(lastErr, ctxErr)
+			break
+		}
+
+		ep, epAvailable := n.pickAvailableEndpoint(candidates, attempt)
+		if !epAvailable {
+			log.Printf("[NativeInvoker] All %d candidate native endpoints are currently circuit-broken (OPEN)\n", len(candidates))
+			notify("error", "system", "all candidate native endpoints circuit-broken")
+			if lastErr == nil {
+				lastErr = NewClassifiedError(ErrorClassResourceUnavailable, "all native endpoints are circuit-broken")
+			}
+			break
+		}
 
 		if attempt > 0 {
 			jitter := time.Duration(rand.Int63n(int64(baseBackoff / 2)))
@@ -336,11 +467,16 @@ func (n *NativeInvoker) Invoke(req AIRequest) error {
 			notify("debug", "system", "retry attempt=%d endpoint=%s model=%s", attempt+1, ep.Name, ep.Model)
 			select {
 			case <-ctx.Done():
-				n.recordFailure()
-				return ctx.Err()
+				lastErr = wrapBudgetContextError(lastErr, ctx.Err())
+				attempt = maxRetries + 1
+				continue
 			case <-time.After(sleepDur):
 			}
 		}
+
+		lastEndpoint = ep
+		hasLastEndpoint = true
+		lastStreamHealthy = false
 
 		modelName := ep.Model
 		if req.ModelName != "" {
@@ -448,28 +584,54 @@ func (n *NativeInvoker) Invoke(req AIRequest) error {
 			cancelAttempt()
 			nativeMetrics.CancelReason = err.Error()
 			req.Observability.SetNativeMetrics(nativeMetrics)
-			lastErr = WrapClassifiedError(ErrorClassNetworkTransient, err, "endpoint %q (%s) connection failed", ep.Name, ep.BaseURL)
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				lastErr = WrapClassifiedError(ErrorClassTimeout, context.DeadlineExceeded, "endpoint %q (%s) request budget exhausted", ep.Name, ep.BaseURL)
+			} else if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+				lastErr = WrapClassifiedError(ErrorClassCanceled, context.Canceled, "endpoint %q (%s) request canceled", ep.Name, ep.BaseURL)
+			} else {
+				lastErr = WrapClassifiedError(ErrorClassNetworkTransient, err, "endpoint %q (%s) connection failed", ep.Name, ep.BaseURL)
+			}
+			if shouldCountFailureForCircuitBreaker(lastErr, false) {
+				n.recordEndpointFailure(ep)
+			}
 			notify("error", "system", "%v", lastErr)
+			if ctx.Err() != nil {
+				break
+			}
 			continue
 		}
 
 		// 仅当端点真正以 SSE 返回时才走流式解析；若网关忽略了 stream 参数
 		// 仍返回普通 JSON，则降级到非流式读取路径。
 		if useStream && resp.StatusCode == http.StatusOK && isEventStreamResponse(resp) {
-			content, tokens, streamStats, readErr := readNativeStreamingChat(resp, cfg, streamStart, notify)
+			content, tokens, streamStats, readErr := readNativeStreamingChatWithContext(attemptCtx, resp, cfg, streamStart, notify)
 			resp.Body.Close()
 			cancelAttempt()
 			nativeMetrics.FirstByteMS = streamStats.FirstByte.Milliseconds()
 			nativeMetrics.IdleMS = streamStats.MaxIdle.Milliseconds()
 			nativeMetrics.OutputBytes = int64(len(content))
+			nativeMetrics.StreamedBytes = streamStats.StreamedBytes
 			nativeMetrics.ReasoningBytes = streamStats.ReasoningBytes
 			if readErr != nil {
 				nativeMetrics.CancelReason = readErr.Error()
 			}
 			req.Observability.SetNativeMetrics(nativeMetrics)
 			if readErr != nil {
+				streamHealthy := streamStats.SawEvent && streamStats.StreamedBytes > 0
+				lastStreamHealthy = streamHealthy
 				lastErr = WrapClassifiedError(ClassifyError(readErr), readErr, "endpoint %q stream failed", ep.Name)
+				if shouldCountFailureForCircuitBreaker(lastErr, streamHealthy) {
+					n.recordEndpointFailure(ep)
+				}
 				notify("error", "system", "%v", lastErr)
+				if isNonRetryableNativeError(readErr) {
+					nonRetryableFailure = true
+					break
+				}
+				if ctx.Err() != nil {
+					lastErr = wrapBudgetContextError(lastErr, ctx.Err())
+					break
+				}
 				continue
 			}
 			streamedContent = content
@@ -486,8 +648,20 @@ func (n *NativeInvoker) Invoke(req AIRequest) error {
 		req.Observability.SetNativeMetrics(nativeMetrics)
 
 		if err != nil {
-			lastErr = WrapClassifiedError(ErrorClassNetworkTransient, err, "endpoint %q read response failed", ep.Name)
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				lastErr = WrapClassifiedError(ErrorClassTimeout, context.DeadlineExceeded, "endpoint %q read response budget exhausted", ep.Name)
+			} else if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+				lastErr = WrapClassifiedError(ErrorClassCanceled, context.Canceled, "endpoint %q read response canceled", ep.Name)
+			} else {
+				lastErr = WrapClassifiedError(ErrorClassNetworkTransient, err, "endpoint %q read response failed", ep.Name)
+			}
+			if shouldCountFailureForCircuitBreaker(lastErr, false) {
+				n.recordEndpointFailure(ep)
+			}
 			notify("error", "system", "%v", lastErr)
+			if ctx.Err() != nil {
+				break
+			}
 			continue
 		}
 
@@ -506,6 +680,7 @@ func (n *NativeInvoker) Invoke(req AIRequest) error {
 
 		// 401/403/404 属于特定端点鉴权或路径配置故障，429 或 5xx 属于服务端限流/宕机，均继续 Failover 至下一个候选端点
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			n.recordEndpointFailure(ep)
 			continue
 		}
 
@@ -514,7 +689,7 @@ func (n *NativeInvoker) Invoke(req AIRequest) error {
 	}
 
 	if lastErr != nil {
-		if jsonSchemaFallbackEligible(lastErr, req) {
+		if ctx.Err() == nil && jsonSchemaFallbackEligible(lastErr, req) {
 			if req.Metrics != nil {
 				req.Metrics.ResponseFormatFallbacks++
 			}
@@ -524,7 +699,34 @@ func (n *NativeInvoker) Invoke(req AIRequest) error {
 			retryRequest.JSONSchema = nil
 			return n.Invoke(retryRequest)
 		}
-		n.recordFailure()
+		if nonRetryableFailure {
+			log.Printf("[NativeInvoker] Non-retryable deterministic native error (%v); skipping retry, circuit breaker, and CLI fallback\n", lastErr)
+			return lastErr
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			budgetErr := wrapBudgetContextError(lastErr, ctxErr)
+			if shouldCountFailureForCircuitBreaker(budgetErr, lastStreamHealthy) {
+				n.recordFailure()
+			}
+			log.Printf("[NativeInvoker] Request budget exhausted/canceled (%v); skipping CLI fallback\n", budgetErr)
+			return budgetErr
+		}
+		if shouldCountFailureForCircuitBreaker(lastErr, lastStreamHealthy) {
+			n.recordFailure()
+		}
+		if deadline, ok := ctx.Deadline(); ok {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				budgetErr := wrapBudgetContextError(lastErr, context.DeadlineExceeded)
+				log.Printf("[NativeInvoker] No remaining budget for CLI fallback (%v)\n", budgetErr)
+				return budgetErr
+			}
+			remSec := int(remaining.Seconds())
+			if remSec < 1 {
+				remSec = 1
+			}
+			req.TimeoutSeconds = remSec
+		}
 		if metrics := req.Observability.NativeMetricsSnapshot(); metrics != nil {
 			metrics.FallbackMode = "cli"
 			req.Observability.SetNativeMetrics(*metrics)
@@ -551,6 +753,9 @@ func (n *NativeInvoker) Invoke(req AIRequest) error {
 
 	if streamSucceeded {
 		n.recordSuccess()
+		if hasLastEndpoint {
+			n.recordEndpointSuccess(lastEndpoint)
+		}
 		content := strings.TrimSpace(streamedContent)
 		notify("system", "system", "native stream succeeded tokens=%d output_bytes=%d", finalTokens, len(content))
 		if req.OutputPath != "" {
@@ -591,6 +796,9 @@ func (n *NativeInvoker) Invoke(req AIRequest) error {
 	}
 
 	n.recordSuccess()
+	if hasLastEndpoint {
+		n.recordEndpointSuccess(lastEndpoint)
+	}
 	finalTokens = chatResp.Usage.TotalTokens
 	content := strings.TrimSpace(chatResp.Choices[0].Message.Content)
 	notify("assistant", "assistant", "%s", content)
@@ -658,7 +866,9 @@ type nativeStreamChunk struct {
 type nativeStreamStats struct {
 	FirstByte      time.Duration
 	MaxIdle        time.Duration
+	StreamedBytes  int64
 	ReasoningBytes int64
+	SawEvent       bool
 }
 
 func nativeSeconds(value, fallback int) time.Duration {
@@ -686,17 +896,33 @@ func nativeMaxOutputBytes(cfg models.ComputeResourceConfig) int {
 	if cfg.MaxOutputBytes > 0 {
 		return cfg.MaxOutputBytes
 	}
-	return 32 * 1024
+	return defaultNativeMaxOutputBytes
 }
 
 func readNativeStreamingChat(resp *http.Response, cfg models.ComputeResourceConfig, requestStart time.Time, notify func(level, stream, format string, args ...any)) (string, int64, nativeStreamStats, error) {
+	return readNativeStreamingChatWithContext(context.Background(), resp, cfg, requestStart, notify)
+}
+
+func readNativeStreamingChatWithContext(ctx context.Context, resp *http.Response, cfg models.ComputeResourceConfig, requestStart time.Time, notify func(level, stream, format string, args ...any)) (string, int64, nativeStreamStats, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if resp.Body == nil {
 		return "", 0, nativeStreamStats{}, NewClassifiedError(ErrorClassOutputInvalid, "nil response body")
 	}
 
 	firstByteTimeout := nativeSeconds(cfg.FirstByteTimeoutSeconds, 60)
 	idleTimeout := nativeSeconds(cfg.IdleTimeoutSeconds, 60)
-	watchdog := time.AfterFunc(firstByteTimeout, func() { _ = resp.Body.Close() })
+	var watchdogFired atomic.Int32 // 0=none, 1=first_byte, 2=idle
+	var sawEventAtomic atomic.Bool
+	watchdog := time.AfterFunc(firstByteTimeout, func() {
+		if sawEventAtomic.Load() {
+			watchdogFired.Store(2)
+		} else {
+			watchdogFired.Store(1)
+		}
+		_ = resp.Body.Close()
+	})
 	defer watchdog.Stop()
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -723,6 +949,8 @@ func readNativeStreamingChat(resp *http.Response, cfg models.ComputeResourceConf
 		}
 		if !sawEvent {
 			sawEvent = true
+			stats.SawEvent = true
+			sawEventAtomic.Store(true)
 			watchdog.Reset(idleTimeout)
 			notify("debug", "system", "native stream first byte")
 		} else {
@@ -751,19 +979,35 @@ func readNativeStreamingChat(resp *http.Response, cfg models.ComputeResourceConf
 			}
 			if choice.Delta.Content != "" {
 				content.WriteString(choice.Delta.Content)
+				stats.StreamedBytes = int64(content.Len())
 				notify("assistant", "assistant", "%s", choice.Delta.Content)
 			}
 			stats.ReasoningBytes += int64(len(choice.Delta.Reasoning))
 			if limit := nativeMaxOutputBytes(cfg); limit > 0 && content.Len() > limit {
-				return "", tokens, stats, NewClassifiedError(ErrorClassOutputInvalid, "stream output exceeded %d bytes", limit)
+				return "", tokens, stats, NewClassifiedError(ErrorClassOutputInvalid, "stream output exceeded %d bytes (received=%d bytes)", limit, content.Len())
 			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
+		switch watchdogFired.Load() {
+		case 1:
+			return "", tokens, stats, NewClassifiedError(ErrorClassIdleTimeout, "stream closed before first byte after %v", firstByteTimeout)
+		case 2:
+			return "", tokens, stats, NewClassifiedError(ErrorClassIdleTimeout, "stream idle timeout after %v (bytes=%d, first_byte=%dms, idle=%dms)", idleTimeout, stats.StreamedBytes, stats.FirstByte.Milliseconds(), stats.MaxIdle.Milliseconds())
+		}
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if sawEvent {
+				return "", tokens, stats, WrapClassifiedError(ErrorClassTimeout, context.DeadlineExceeded, "stream budget exhausted after %v while actively streaming (bytes=%d, first_byte=%dms, idle=%dms)", time.Since(requestStart).Round(time.Second), stats.StreamedBytes, stats.FirstByte.Milliseconds(), stats.MaxIdle.Milliseconds())
+			}
+			return "", tokens, stats, WrapClassifiedError(ErrorClassTimeout, context.DeadlineExceeded, "stream budget exhausted after %v before first event", time.Since(requestStart).Round(time.Second))
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+			return "", tokens, stats, WrapClassifiedError(ErrorClassCanceled, context.Canceled, "read stream canceled")
+		}
 		return "", tokens, stats, WrapClassifiedError(ErrorClassNetworkTransient, err, "read stream")
 	}
 	if !sawEvent {
-		if time.Since(requestStart) >= firstByteTimeout {
+		if watchdogFired.Load() == 1 || time.Since(requestStart) >= firstByteTimeout {
 			return "", tokens, stats, NewClassifiedError(ErrorClassIdleTimeout, "stream closed before first byte after %v", firstByteTimeout)
 		}
 		return "", tokens, stats, NewClassifiedError(ErrorClassOutputMissing, "stream closed before first event")
@@ -772,7 +1016,7 @@ func readNativeStreamingChat(resp *http.Response, cfg models.ComputeResourceConf
 		return "", tokens, stats, NewClassifiedError(ErrorClassOutputInvalid, "stream output reached max_tokens before completion")
 	}
 	if strings.TrimSpace(content.String()) == "" {
-		if time.Since(lastEventAt) >= idleTimeout {
+		if watchdogFired.Load() == 2 || time.Since(lastEventAt) >= idleTimeout {
 			return "", tokens, stats, NewClassifiedError(ErrorClassIdleTimeout, "stream completed without content after %v idle", idleTimeout)
 		}
 		return "", tokens, stats, NewClassifiedError(ErrorClassOutputMissing, "stream completed without content")

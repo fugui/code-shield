@@ -12,11 +12,13 @@ import (
 )
 
 type DirectedRepairRequest struct {
-	RawArtifact  string
-	Contract     ArtifactContract
-	Issues       []ArtifactIssue
-	ValidRefs    []PromptRef
-	AllowedEnums map[string][]string
+	RawArtifact   string
+	Contract      ArtifactContract
+	Issues        []ArtifactIssue
+	ValidRefs     []PromptRef
+	AllowedEnums  map[string][]string
+	PartialRepair bool
+	OccupiedRefs  []string
 }
 
 type DirectedRepairFunc func(ctx context.Context, request DirectedRepairRequest) (string, int64, error)
@@ -174,16 +176,68 @@ func ValidateAndRepairArtifact(
 		metrics.LLMRepairAttempts++
 		metrics.LLMRepairs++
 		repairAttempt := ArtifactRepairAttempt{Attempt: len(metrics.RepairAttempts) + 1, Source: "llm"}
-		repairedRaw, repairTokens, repairErr := options.Repair(ctx, DirectedRepairRequest{
-			RawArtifact: strings.TrimSpace(string(result.CleanedJSON)),
-			Contract:    contract,
-			Issues:      result.Issues,
-			ValidRefs:   plan.PromptRefs.Refs,
-			AllowedEnums: map[string][]string{
-				"outcome":           allowedOutcomes(contract),
-				"issues[].category": plan.AllowedCategories,
-			},
-		})
+		allowedEnums := map[string][]string{
+			"outcome":           allowedOutcomes(contract),
+			"issues[].category": plan.AllowedCategories,
+		}
+
+		var repairedRaw string
+		var repairTokens int64
+		var repairErr error
+
+		_, origAssessments, hasAssessments := assessmentArrayFromJSON(result.CleanedJSON)
+		brokenIndices, canPartial := extractBrokenAssessmentIndices(result.Issues, len(origAssessments))
+		usePartial := hasAssessments && canPartial && len(brokenIndices) > 0 &&
+			(len(brokenIndices) < len(origAssessments) || len(result.CleanedJSON) > partialRepairThresholdBytes)
+
+		if usePartial {
+			workingJSON := append([]byte(nil), result.CleanedJSON...)
+			chunks := chunkBrokenIndices(origAssessments, brokenIndices, partialRepairMaxChunkBytes)
+			for chunkIdx, chunk := range chunks {
+				partialJSON, occupiedRefs, remappedIssues, ok := buildPartialRepairArtifact(workingJSON, chunk, result.Issues)
+				if !ok {
+					usePartial = false
+					break
+				}
+				chunkRaw, chunkTokens, chunkErr := options.Repair(ctx, DirectedRepairRequest{
+					RawArtifact:   partialJSON,
+					Contract:      contract,
+					Issues:        remappedIssues,
+					ValidRefs:     plan.PromptRefs.Refs,
+					AllowedEnums:  allowedEnums,
+					PartialRepair: true,
+					OccupiedRefs:  occupiedRefs,
+				})
+				repairTokens += chunkTokens
+				if chunkErr != nil {
+					repairErr = chunkErr
+					break
+				}
+				if strings.TrimSpace(chunkRaw) == "" {
+					repairedRaw = ""
+					break
+				}
+				spliced, splicedOK := spliceRepairedAssessments(workingJSON, chunkRaw, chunk)
+				if !splicedOK {
+					repairedRaw = chunkRaw
+					break
+				}
+				workingJSON = []byte(spliced)
+				if chunkIdx == len(chunks)-1 {
+					repairedRaw = spliced
+				}
+			}
+		}
+
+		if !usePartial {
+			repairedRaw, repairTokens, repairErr = options.Repair(ctx, DirectedRepairRequest{
+				RawArtifact:  strings.TrimSpace(string(result.CleanedJSON)),
+				Contract:     contract,
+				Issues:       result.Issues,
+				ValidRefs:    plan.PromptRefs.Refs,
+				AllowedEnums: allowedEnums,
+			})
+		}
 		if repairErr != nil {
 			repairAttempt.Error = repairErr.Error()
 			repairAttempt.NonRetryable = isNonRetryableRepairError(repairErr) ||

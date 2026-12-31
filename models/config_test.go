@@ -1267,3 +1267,34 @@ func TestGovernanceNormalizeDefaults_MonotonicityAndMinCandidates(t *testing.T) 
 		t.Fatalf("expected MaxCandidatesPerObservation=64, got %d", cfgFloor.Identity.MaxCandidatesPerObservation)
 	}
 }
+
+func TestNormalizeComputeDefaults_NativeMaxOutputBytesAndFindingMatchTimeout(t *testing.T) {
+	comp := DynamicComputeConfig{
+		LLM: LLMConfig{
+			Resources: []ComputeResourceConfig{
+				{ID: "native", Driver: "native", MaxOutputBytes: 0},
+				{ID: "native-custom", Driver: "native", MaxOutputBytes: 131072},
+				{ID: "opencode", Driver: "opencode", MaxOutputBytes: 0},
+			},
+		},
+	}
+	NormalizeComputeDefaults(&comp)
+	if comp.LLM.Resources[0].MaxOutputBytes != 262144 {
+		t.Fatalf("expected native default MaxOutputBytes=262144, got %d", comp.LLM.Resources[0].MaxOutputBytes)
+	}
+	if comp.LLM.Resources[1].MaxOutputBytes != 131072 {
+		t.Fatalf("expected explicit MaxOutputBytes=131072 preserved, got %d", comp.LLM.Resources[1].MaxOutputBytes)
+	}
+	if comp.LLM.Resources[2].MaxOutputBytes != 0 {
+		t.Fatalf("expected non-native resource untouched, got %d", comp.LLM.Resources[2].MaxOutputBytes)
+	}
+
+	var c Config
+	if got := c.FindingMatchTimeoutSeconds(); got != 600 {
+		t.Fatalf("expected default FindingMatchTimeoutSeconds=600, got %d", got)
+	}
+	c.Scanner.Tools.FindingMatchTimeoutSeconds = 900
+	if got := c.FindingMatchTimeoutSeconds(); got != 900 {
+		t.Fatalf("expected custom FindingMatchTimeoutSeconds=900, got %d", got)
+	}
+}

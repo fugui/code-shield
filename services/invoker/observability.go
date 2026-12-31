@@ -19,8 +19,8 @@ const (
 	maxInputFileRefs      = 100
 	maxOutputPreviewBytes = 1 << 20 // safety ceiling; callers normally use 64KB
 	consoleLineMaxBytes   = 8 << 10
-	consoleMaxEvents      = 500
-	consoleMaxBytes       = 256 << 10
+	consoleMaxEvents      = 2000
+	consoleMaxBytes       = 512 << 10
 )
 
 type CallStatus string
@@ -88,6 +88,7 @@ type NativeStreamMetrics struct {
 	FirstByteMS    int64  `json:"first_byte_ms,omitempty"`
 	IdleMS         int64  `json:"idle_ms,omitempty"`
 	OutputBytes    int64  `json:"output_bytes,omitempty"`
+	StreamedBytes  int64  `json:"streamed_bytes,omitempty"`
 	ReasoningBytes int64  `json:"reasoning_bytes,omitempty"`
 	CancelReason   string `json:"cancel_reason,omitempty"`
 	FallbackMode   string `json:"fallback_mode,omitempty"`
@@ -277,7 +278,7 @@ func (r *ConsoleRing) Snapshot(afterSeq int64, limit int) (ConsoleSnapshot, Cons
 	if r == nil {
 		return ConsoleSnapshot{Events: []ConsoleEvent{}}, ConsoleStatus{}
 	}
-	if limit <= 0 || limit > 500 {
+	if limit <= 0 || limit > 2000 {
 		limit = 200
 	}
 

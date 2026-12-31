@@ -214,8 +214,9 @@ type DebateConfig struct {
 
 // ToolsConfig 微任务工具路由
 type ToolsConfig struct {
-	DefaultResource string            `yaml:"default_resource" json:"default_resource"`
-	Overrides       map[string]string `yaml:"overrides" json:"overrides"`
+	DefaultResource            string            `yaml:"default_resource" json:"default_resource"`
+	FindingMatchTimeoutSeconds int               `yaml:"finding_match_timeout_seconds" json:"finding_match_timeout_seconds"`
+	Overrides                  map[string]string `yaml:"overrides" json:"overrides"`
 }
 
 // AnalysisRetryConfig controls business-level retries around one generic
@@ -286,6 +287,13 @@ func (c Config) SchemaRepairResource() string {
 		return value
 	}
 	return "native"
+}
+
+func (c Config) FindingMatchTimeoutSeconds() int {
+	if value := c.Scanner.Tools.FindingMatchTimeoutSeconds; value > 0 {
+		return value
+	}
+	return 600
 }
 
 func isBuiltinDriver(driver string) bool {
@@ -1079,6 +1087,12 @@ func NormalizeComputeDefaults(comp *DynamicComputeConfig) {
 	}
 	if strings.TrimSpace(comp.LLM.DefaultResource) == "" {
 		comp.LLM.DefaultResource = "native"
+	}
+	for i := range comp.LLM.Resources {
+		res := &comp.LLM.Resources[i]
+		if (strings.EqualFold(res.Driver, "native") || strings.EqualFold(res.ID, "native")) && res.MaxOutputBytes <= 0 {
+			res.MaxOutputBytes = 262144
+		}
 	}
 }
 

@@ -96,7 +96,7 @@ llm:
       attempt_timeout_seconds: 300     # 单次 Native HTTP attempt 超时
       first_byte_timeout_seconds: 60   # SSE 首包看门狗
       idle_timeout_seconds: 60         # SSE 空闲看门狗
-      max_output_bytes: 32768          # Markdown/文本流输出上限
+      max_output_bytes: 262144         # Markdown/JSON 流输出上限 (256KB)
       max_retries: 3                   # 最大重试次数
       retry_backoff_ms: 500            # 指数退避基准时长 (毫秒)
 
@@ -237,6 +237,7 @@ scanner:
   # 内置场景微任务路由 (Utility Tools Routing)
   tools:
     default_resource: "native"         # 默认统一走 native
+    finding_match_timeout_seconds: 600 # 历史缺陷模糊比对超时 (秒)
     overrides:
       repair_json: "native"
       finding_match: "native"

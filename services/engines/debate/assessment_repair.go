@@ -48,6 +48,7 @@ func (e *DebateEngine) repairAssessmentArtifact(
 		TimeoutSeconds: models.AppConfig.SchemaRepairTimeoutSeconds(),
 		Temperature:    &temperature,
 		ResponseFormat: "json",
+		JSONSchema:     assessmentJSONSchemaRequest(request.Contract, models.AppConfig.AssessmentJSONSchemaMode()),
 		WorkContext: &invoker.LLMWorkContext{
 			Stage:    "系统工具: Specialized Assessment Artifact Repair",
 			SubTask:  "修复结构化评估 artifact 契约",
@@ -56,7 +57,7 @@ func (e *DebateEngine) repairAssessmentArtifact(
 	}
 	if err := dispatcher.WrapInvoker(rawInvoker).Invoke(req); err != nil {
 		switch invoker.ClassifyError(err) {
-		case invoker.ErrorClassContentFiltered, invoker.ErrorClassAuth, invoker.ErrorClassConfig:
+		case invoker.ErrorClassContentFiltered, invoker.ErrorClassAuth, invoker.ErrorClassConfig, invoker.ErrorClassOutputInvalid:
 			return "", 0, &assessment.NonRetryableRepairError{Err: err}
 		}
 		return "", 0, err
@@ -110,6 +111,14 @@ func buildDirectedAssessmentRepairPrompt(request assessment.DirectedRepairReques
 	for _, name := range names {
 		values := request.AllowedEnums[name]
 		sb.WriteString(fmt.Sprintf("- %s: %s\n", name, strings.Join(values, ", ")))
+	}
+	if request.PartialRepair {
+		sb.WriteString("【局部修复模式】下方 Artifact To Repair 仅包含存在校验问题的 assessment 子集，其余健康项已由服务端保留。\n")
+		sb.WriteString("请严格保持原有顺序与条数，仅输出修复后的这些项组成的 JSON 对象（含 schema 与 assessments 字段），不要凭空补充未提供的项。\n")
+		if len(request.OccupiedRefs) > 0 {
+			sb.WriteString(fmt.Sprintf("以下 unit_ref 已被其他健康项占用，禁止重复使用: %s\n", strings.Join(request.OccupiedRefs, ", ")))
+		}
+		sb.WriteString("\n")
 	}
 	sb.WriteString("\n只输出修复后的完整 JSON；不要 Markdown 围栏、解释或日志。\n")
 	return sb.String()

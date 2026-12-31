@@ -707,7 +707,7 @@ func AskLLMIfSameFinding(ctx *CampaignContext, oldPath, oldLine, oldTitle, oldDe
 		WorkDir:        ctx.CodesPath,
 		PromptMsg:      prompt,
 		OutputPath:     outputPath,
-		TimeoutMin:     10,
+		TimeoutSeconds: models.AppConfig.FindingMatchTimeoutSeconds(),
 		ResponseFormat: "json",
 		WorkContext: &invoker.LLMWorkContext{
 			Stage:    "专项治理: 历史缺陷模糊比对",

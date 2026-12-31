@@ -163,6 +163,24 @@ func NormalizeArtifactLocally(raw []byte, contract ArtifactContract, session *Pr
 	if !ok {
 		return raw, false
 	}
+	if len(generic) > 0 {
+		if props, ok := contract.JSONSchema["properties"].(map[string]any); ok {
+			for key := range generic {
+				propSchema, exists := props[key].(map[string]any)
+				if !exists {
+					delete(generic, key)
+					changed = true
+					continue
+				}
+				// 保留带有 not 约束的显式禁止字段（如 findings），由校验器报告违规
+				if _, isForbidden := propSchema["not"]; isForbidden {
+					continue
+				}
+			}
+		}
+	}
+	assessmentProps := schemaNestedProperties(contract.JSONSchema, "assessments", "items")
+	issueProps := schemaNestedProperties(contract.JSONSchema, "assessments", "items", "issues", "items")
 	validRefs := make(map[string]bool, len(session.Refs))
 	refByDisplayName := make(map[string]string, len(session.Refs))
 	refByUnitID := make(map[string]string, len(session.Refs))
@@ -182,6 +200,29 @@ func NormalizeArtifactLocally(raw []byte, contract ArtifactContract, session *Pr
 		if !ok {
 			return raw, false
 		}
+		if len(assessmentProps) > 0 {
+			for key := range item {
+				if _, exists := assessmentProps[key]; !exists {
+					delete(item, key)
+					changed = true
+				}
+			}
+		}
+		if rawOutcome, exists := item["outcome"]; exists {
+			if outcomeStr, isString := rawOutcome.(string); isString {
+				normalizedOutcome := strings.ToLower(strings.TrimSpace(outcomeStr))
+				if normalizedOutcome != outcomeStr {
+					item["outcome"] = normalizedOutcome
+					changed = true
+				}
+			}
+		}
+		for _, nullField := range []string{"issues", "evidence", "domain"} {
+			if val, exists := item[nullField]; exists && val == nil {
+				delete(item, nullField)
+				changed = true
+			}
+		}
 		if rawEvidence, exists := item["evidence"]; exists {
 			if evidence, isString := rawEvidence.(string); isString {
 				item["evidence"] = map[string]any{"raw": evidence}
@@ -194,13 +235,25 @@ func NormalizeArtifactLocally(raw []byte, contract ArtifactContract, session *Pr
 				if !isMap {
 					continue
 				}
+				if len(issueProps) > 0 {
+					for key := range issue {
+						if _, exists := issueProps[key]; !exists {
+							delete(issue, key)
+							changed = true
+						}
+					}
+				}
+				if val, exists := issue["evidence"]; exists && val == nil {
+					delete(issue, "evidence")
+					changed = true
+				}
 				if rawEvidence, exists := issue["evidence"]; exists {
 					if evidence, isString := rawEvidence.(string); isString {
 						issue["evidence"] = map[string]any{"raw": evidence}
-						rawIssues[issueIndex] = issue
 						changed = true
 					}
 				}
+				rawIssues[issueIndex] = issue
 			}
 			item["issues"] = rawIssues
 		}

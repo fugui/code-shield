@@ -600,3 +600,32 @@ func TestBuildArtifactRepairPromptContainsIssuesAndContract(t *testing.T) {
 		}
 	}
 }
+
+func TestHunterPartialCandidateRepairAndSplice(t *testing.T) {
+	original := []byte(`{
+		"schema": "` + CandidatesArtifactSchemaV1 + `",
+		"candidates": [
+			{"candidate_id": "H-001", "file_path": "src/a.cpp", "line_range": "1-2", "trigger_line": "x", "scope_symbol": "A", "category": "测试分类", "title": "good", "code_snippet": "x", "trigger_condition": "x"},
+			{"candidate_id": "H-002", "file_path": "", "line_range": "bad", "trigger_line": "x", "scope_symbol": "B", "category": "测试分类", "title": "broken", "code_snippet": "x", "trigger_condition": "x"}
+		]
+	}`)
+	partial, indices, ok := buildPartialHunterRepairPayload(original, []HunterCandidate{{CandidateID: "H-002"}})
+	if !ok || len(indices) != 1 || indices[0] != 1 {
+		t.Fatalf("buildPartialHunterRepairPayload() = (%q, %v, %t)", partial, indices, ok)
+	}
+	if strings.Contains(partial, `"H-001"`) || !strings.Contains(partial, `"H-002"`) {
+		t.Fatalf("expected only H-002 in partial payload, got:\n%s", partial)
+	}
+	repairedSubset := `{"schema":"` + CandidatesArtifactSchemaV1 + `","candidates":[{"candidate_id":"H-002","file_path":"src/b.cpp","line_range":"10-12","trigger_line":"x","scope_symbol":"B","category":"测试分类","title":"broken","code_snippet":"x","trigger_condition":"x"}]}`
+	merged, ok := spliceHunterCandidates(original, repairedSubset, indices)
+	if !ok {
+		t.Fatal("spliceHunterCandidates() failed")
+	}
+	var out HunterOutput
+	if err := json.Unmarshal([]byte(merged), &out); err != nil {
+		t.Fatalf("merged JSON invalid: %v", err)
+	}
+	if len(out.Candidates) != 2 || out.Candidates[0].CandidateID != "H-001" || out.Candidates[1].FilePath != "src/b.cpp" {
+		t.Fatalf("unexpected merged candidates: %+v", out.Candidates)
+	}
+}
